@@ -13,6 +13,7 @@
     "test": "vitest run",
     "typecheck": "wrangler types && tsc --noEmit",
     "alexa:model": "node alexa/build-model.mjs",
+    "alexa:deploy": "node alexa/deploy-skill.mjs",
     "e2e": "node test/e2e/run.mjs"
   },
   "dependencies": {

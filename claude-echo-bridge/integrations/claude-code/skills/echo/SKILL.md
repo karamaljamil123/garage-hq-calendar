@@ -22,7 +22,7 @@ The result says how it will be delivered. Unless it says it was spoken aloud, th
 
 ## Asking a question
 
-Use `echo_ask` for a quick decision while the user is away from the screen: one short question that can be answered in a few words. It returns a question id. Check for the answer with `echo_get_answer`; carry on with other work in the meantime, and do not poll in a tight loop. If the answer could be read two ways, or it approves something destructive or hard to undo, confirm in the session before acting: speech recognition mishears words.
+Use `echo_ask` for a quick decision while the user is away from the screen: one short question that can be answered in a few words. It returns a question id. Check for the answer with `echo_get_answer`; carry on with other work in the meantime, and do not poll in a tight loop. Called without an id, `echo_get_answer` lists the latest questions of every session with their answers: use that when the user asks what they answered, or when another session asked. If the answer could be read two ways, or it approves something destructive or hard to undo, confirm in the session before acting: speech recognition mishears words.
 
 ## Voice notes
 

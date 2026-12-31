@@ -112,6 +112,63 @@ describe('connector', () => {
     expect((await call('echo_get_answer', { question_id: 'm4' })).text).toMatch(/^Status: not a question/);
   });
 
+  it('lists the latest questions with their answers for a session that did not ask', async () => {
+    const { deps, call } = await connect();
+    expect((await call('echo_get_answer')).text).toMatch(/^No questions are on record\./);
+    await call('echo_say', { text: 'Only a message.' });
+    expect((await call('echo_get_answer', {})).text).toMatch(/^No questions are on record\./);
+
+    await call('echo_ask', { question: 'Long or short report?', from: 'Claude Code' });
+    await call('echo_ask', { question: 'Deploy now?', from: 'Cowork' });
+    // No name given: the session's own, which this connection says is Claude Code.
+    await call('echo_ask', { question: 'Keep the old logs?' });
+    expect((await call('echo_get_answer')).text).toBe(
+      [
+        'Questions asked on the Echo, newest first:',
+        '- q4 from "Claude Code", asked just now: "Keep the old logs?"',
+        '  Waiting: the user has not answered yet.',
+        '- q3 from "Cowork", asked just now: "Deploy now?"',
+        '  Waiting: the user has not answered yet.',
+        '- q2 from "Claude Code", asked just now: "Long or short report?"',
+        '  Waiting: the user has not answered yet.',
+      ].join('\n'),
+    );
+
+    deps.tick(60_000);
+    await deps.store.answerQuestion('q2', 'The short version please');
+    await deps.store.markDelivered(['q3']);
+    deps.tick(120_000);
+    // An empty or blank id is the same as none, and waiting applies to one question only.
+    for (const args of [{}, { question_id: '' }, { question_id: '  ', wait_seconds: 30 }]) {
+      expect((await call('echo_get_answer', args)).text, JSON.stringify(args)).toBe(
+        [
+          'Questions asked on the Echo, newest first:',
+          '- q4 from "Claude Code", asked 3 minutes ago: "Keep the old logs?"',
+          '  Waiting: the user has not answered yet.',
+          '- q3 from "Cowork", asked 3 minutes ago: "Deploy now?"',
+          '  Skipped: the user heard it and chose not to answer.',
+          '- q2 from "Claude Code", asked 3 minutes ago: "Long or short report?"',
+          '  Answered 2 minutes ago. The user said: "The short version please"',
+          '(Answers are transcribed from speech, so allow for misheard words.)',
+        ].join('\n'),
+      );
+    }
+
+    deps.tick(25 * 60 * 60 * 1000);
+    const later = (await call('echo_get_answer')).text;
+    expect(later).toContain('- q4 from "Claude Code", asked 1 day ago: "Keep the old logs?"\n  Expired: it waited more than 24 hours without an answer.');
+    expect(later).toContain('  Answered 1 day ago. The user said: "The short version please"');
+
+    // Only the latest eight are listed.
+    for (let i = 0; i < 9; i += 1) await call('echo_ask', { question: `Question number ${i}?` });
+    const many = (await call('echo_get_answer')).text;
+    expect(many.match(/^- q/gm)).toHaveLength(8);
+    expect(many).toContain('"Question number 8?"');
+    expect(many).toContain('"Question number 1?"');
+    expect(many).not.toContain('"Question number 0?"');
+    expect(many).not.toContain('Long or short report?');
+  });
+
   it('can wait for the answer inside the call', async () => {
     const { deps, call } = await connect();
     setTimeout(() => void deps.store.listMessages().then((all) => deps.store.answerQuestion(all[0]!.id, 'blue')), 300);
@@ -196,7 +253,9 @@ describe('connector', () => {
 
   it('returns the voice conversation, cancels waiting messages and reports status', async () => {
     const { deps, call } = await connect();
-    expect((await call('echo_conversation')).text).toBe('There is no voice conversation yet.');
+    expect((await call('echo_conversation')).text).toBe(
+      'There is no voice conversation yet. (Spoken answers to questions are in echo_get_answer, voice notes in echo_inbox.)',
+    );
     await deps.store.appendTurns('user-1', [{ role: 'user', text: 'What is the plan' }, { role: 'assistant', text: 'Ship on Friday.' }]);
     expect((await call('echo_conversation', { limit: 5 })).text).toMatch(/User: What is the plan\nClaude \(voice\): Ship on Friday\.$/);
 

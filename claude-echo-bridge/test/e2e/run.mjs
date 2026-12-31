@@ -308,6 +308,13 @@ try {
       assert.match(answer, /Status: answered/);
       assert.match(answer, /The user said: "Yes go ahead and deploy it"/);
     });
+    // A session that did not ask, and so has no id, finds the answer too.
+    await withMcp('legacy', async (client) => {
+      const latest = toolText(await client.callTool({ name: 'echo_get_answer', arguments: {} }));
+      assert.match(latest, /^Questions asked on the Echo, newest first:/);
+      assert.ok(latest.includes(`- ${questionId} from "Cowork", asked just now: "Should I deploy to production now?"`), latest);
+      assert.match(latest, /Answered just now\. The user said: "Yes go ahead and deploy it"/);
+    });
     const again = await alexa(launch());
     assert.equal(again.speech, 'Claude here. Go ahead.');
   });

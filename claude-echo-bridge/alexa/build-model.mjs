@@ -8,7 +8,9 @@
  *
  * Options
  *   --invocation "my helper"     use a different wake phrase than "claude bridge"
- *   --package                    also write a skill package (skill.json + models) for the ASK CLI
+ *   --package                    also write a skill package for the ASK CLI: skill.json, the models and
+ *                                ask-resources.json. "ask deploy" in that folder creates the skill.
+ *                                (alexa/deploy-skill.mjs does both steps in one go.)
  *   --endpoint https://…/alexa   the bridge address to put in the skill package
  *   --proactive                  add the notification-ring add-on to the skill package
  *   --out <folder>               write somewhere else (use this with --package: keep your address out of git)
@@ -210,8 +212,10 @@ export function buildManifest({ locales, endpoint = PLACEHOLDER_ENDPOINT, proact
     description:
       'A private bridge between this Echo and your own Claude sessions. Ask Claude anything out loud, hear the messages your Claude sessions leave for you, answer their questions, and leave voice notes for them. Private use only; not for the skill store.',
     examplePhrases: [`Alexa, open ${invocationName}`, `Alexa, ask ${invocationName} to read my messages`, `Alexa, ask ${invocationName} what is the tallest mountain`],
-    keywords: ['claude', 'assistant', 'notes'],
   };
+  // The same few fields as the skill Amazon's own tool starts a project with. There is no
+  // privacyAndCompliance part on purpose: those are declarations only the owner can make, and
+  // Amazon asks for them when a skill is submitted for publication, which this one never is.
   const manifest = {
     manifestVersion: '1.0',
     publishingInformation: {
@@ -220,14 +224,6 @@ export function buildManifest({ locales, endpoint = PLACEHOLDER_ENDPOINT, proact
       distributionCountries: [],
       category: 'ORGANIZERS_AND_ASSISTANTS',
       testingInstructions: 'Private skill kept in development. Not submitted for certification.',
-    },
-    privacyAndCompliance: {
-      allowsPurchases: false,
-      usesPersonalInfo: false,
-      isChildDirected: false,
-      isExportCompliant: true,
-      containsAds: false,
-      locales: Object.fromEntries(locales.map((locale) => [locale, {}])),
     },
     apis: { custom: { endpoint: { uri, sslCertificateType }, interfaces: [] } },
   };
@@ -276,6 +272,18 @@ export function buildFiles(sources, options = {}) {
   );
   return [
     ...models,
+    ...packageFiles({ locales, manifest, model, askProfile: options.askProfile }),
+  ];
+}
+
+/** What "ask deploy" reads: where the package is, the manifest, and one model per language. */
+function packageFiles({ locales, manifest, model, askProfile = 'default' }) {
+  const resources = pretty({
+    askcliResourcesVersion: '2020-03-31',
+    profiles: { [askProfile]: { skillMetadata: { src: './skill-package' } } },
+  });
+  return [
+    ['ask-resources.json', resources],
     ['skill-package/skill.json', manifest],
     ...locales.map((locale) => [`skill-package/interactionModels/custom/${locale}.json`, model]),
   ];
@@ -345,6 +353,7 @@ function main() {
   console.log(`  invocation name: "${model.interactionModel.languageModel.invocationName}"`);
   console.log(`  ${intents.length} intents, ${samples} sample phrases, locales: ${sources.source.locales.join(', ')}`);
   if (options.package && !options.endpoint) console.log(`  The skill package still has the placeholder address ${PLACEHOLDER_ENDPOINT}; pass --endpoint.`);
+  if (options.package && options.endpoint) console.log(`  To create the skill from it: cd ${outDir} && ask deploy`);
   if (!options.package) console.log('  Paste models/<your Echo language>.json into the JSON Editor of the Alexa developer console.');
 }
 
