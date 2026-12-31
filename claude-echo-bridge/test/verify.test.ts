@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { clearCertCache, normalizeChainUrl, verifyAlexaRequest } from '../src/alexa/verify';
 import { chainFetch, createTestPki, signedAlexaRequest, TEST_CERT_URL } from './helpers/alexa-sign.mjs';
@@ -158,5 +161,31 @@ describe('Alexa request verification', () => {
     expect(reason(await verify(req))).toMatch(/not https/);
     expect(await verify(req, { certUrlPrefix: 'http://127.0.0.1:9999/certs/' })).toEqual({ ok: true });
     expect(reason(await verify(req, { certUrlPrefix: 'http://127.0.0.1:9999/other/' }))).toMatch(/does not start with/);
+  });
+});
+
+describe('a real Amazon certificate chain', () => {
+  // Downloaded from https://s3.amazonaws.com/echo.api/ in December 2026; its signing certificate
+  // is valid from 28 July 2026 to 10 February 2027. Public certificates only, no keys.
+  const realChain = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'amazon-echo-api-chain-2026.pem'), 'utf8');
+  const realUrl = 'https://s3.amazonaws.com/echo.api/echo-api-cert-EUAmazon-prod-30584302.pem';
+  const serveReal = (async () => new Response(realChain)) as unknown as typeof fetch;
+  const request = (at: number) => {
+    const body = JSON.stringify(envelope(new Date(at).toISOString()));
+    // A made-up signature of the right length: only Amazon holds the key that could make a real one.
+    const headers = new Headers({ SignatureCertChainUrl: realUrl, 'Signature-256': btoa('x'.repeat(256)) });
+    return { body, headers };
+  };
+
+  it('passes every check except the signature, which only Amazon can produce', async () => {
+    const at = Date.UTC(2026, 11, 30);
+    const result = await verifyAlexaRequest({ ...request(at), now: at, fetch: serveReal });
+    expect(reason(result)).toBe('the signature does not match the request body');
+  });
+
+  it('is refused once its signing certificate has expired', async () => {
+    const at = Date.UTC(2027, 2, 1);
+    const result = await verifyAlexaRequest({ ...request(at), now: at, fetch: serveReal });
+    expect(reason(result)).toBe('the signing certificate has expired');
   });
 });

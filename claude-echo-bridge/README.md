@@ -47,7 +47,7 @@ You choose one secret, the **bridge token**. It is the password for everything o
 
 ### Route B: from a terminal
 
-You need Node.js 20 or newer.
+You need Node.js 22.19 or newer.
 
 ```bash
 cd claude-echo-bridge
@@ -115,7 +115,7 @@ Start with "Alexa, open Claude Bridge". After that the microphone stays open and
 
 | Say | What happens |
 | --- | --- |
-| anything else | Claude answers. |
+| a question, or anything not listed below | Claude answers. |
 | "read my messages", "any messages?" | Reads what your Claudes left. Add "again" to hear the last ones once more. |
 | "take a note …", "remember …", "tell my Claudes …" | Leaves a voice note for your Claude sessions. |
 | "tell Claude Code to …", "tell Cowork to …" | Leaves a note addressed to that one. |

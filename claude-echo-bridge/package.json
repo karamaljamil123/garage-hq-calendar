@@ -4,6 +4,9 @@
   "private": true,
   "description": "Two-way bridge between an Amazon Echo (Alexa custom skill) and every Claude surface (MCP connector + Claude API).",
   "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",

@@ -275,11 +275,23 @@ export function buildServer(deps: Deps, request?: Request): McpServer {
   return server;
 }
 
+/**
+ * The library notes, each time a handler is made, that JSON replies drop mid-call notifications.
+ * This bridge sends none and makes a handler per request, so that one note would fill the logs.
+ */
+const LOGGER = {
+  debug: () => undefined,
+  warn: (...args: unknown[]) => {
+    if (!String(args[0]).startsWith("responseMode: 'json'")) console.warn(...args);
+  },
+};
+
 /** Serves one MCP request over HTTP. */
 export function handleMcp(deps: Deps, request: Request): Promise<Response> {
   const handler = createMcpHandler((ctx) => buildServer(deps, ctx.requestInfo ?? request), {
     // Tools only, and no mid-call notifications: a plain JSON reply is all a client needs.
     responseMode: 'json',
+    logger: LOGGER,
     onerror: (error) => deps.waitUntil(deps.store.recordError('connector', error.message)),
   });
   return handler.fetch(request);
