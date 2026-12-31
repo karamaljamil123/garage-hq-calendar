@@ -86,6 +86,6 @@ Voice answers use the official Anthropic SDK with streaming. The default model i
 
 - Messages are heard only when the owner opens the skill, unless a push add-on is set up.
 - A single spoken turn is capped at about eight seconds of waiting and 6,000 characters of speech. An answer from Claude is spoken about 2,400 characters at a time, up to roughly two thousand words in all.
-- Cloudflare's free plan allows 10 milliseconds of processor time per request. The work per request is small, but it has not been measured on a real deployment.
+- Cloudflare's free plan allows 10 milliseconds of processor time per request. The work per request is small, except the first time code runs after a start: compiling the spoken-command patterns alone cost about that much, so they are compiled while the Worker starts, which has a separate allowance of a second. The first spoken answer after a start still needs about 10 ms in local measurements, and none of this has been measured on a real deployment.
 - Speech recognition is Alexa's: names and unusual words get misheard, and the bridge tells Claude to expect that.
 - Anyone in the room can talk to the Echo. Voice notes are therefore treated as possibly misheard and possibly not from the owner, and the connector tells Claude to confirm before acting on anything destructive.

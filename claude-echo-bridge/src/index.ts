@@ -1,5 +1,7 @@
+import { warmCommands } from './alexa/commands';
 import { type AlexaEnvelope, handleAlexa } from './alexa/handler';
 import { handlePairing } from './alexa/pairing';
+import { warmSpeech } from './alexa/speech';
 import { verifyAlexaRequest } from './alexa/verify';
 import { createBrain } from './claude/brain';
 import { handleMcp } from './mcp/server';
@@ -11,6 +13,15 @@ import { dashboardLists, dashboardPage, htmlFragment, landingPage } from './web/
 import { buildStatus, TOKEN_RULE, tokenConfigured } from './web/status';
 
 export { BridgeDO } from './store/durable-object';
+
+// Work that is only slow the first time goes here, where the Worker starts: Cloudflare allows a
+// second of processor time for start-up, but only 10 ms for a request on the free plan.
+try {
+  warmCommands();
+  warmSpeech();
+} catch {
+  // Warming up is an optimisation; the same code runs, and reports its own errors, on a request.
+}
 
 const MAX_ALEXA_BODY_BYTES = 256 * 1024;
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { explicitAnswer, isEmptyNote, isHardStop, isSkip, modelChoice, parseCommand } from '../src/alexa/commands';
+import { explicitAnswer, isEmptyNote, isHardStop, isSkip, modelChoice, parseCommand, warmCommands } from '../src/alexa/commands';
 
 const type = (said: string) => parseCommand(said).type;
 
@@ -177,5 +177,25 @@ describe('voice commands', () => {
     expect(isSkip('skip that')).toBe(true);
     expect(isSkip('claude skip that')).toBe(true);
     expect(isSkip('skip the first step')).toBe(false);
+  });
+
+  it('reads capitals the same way, since the patterns themselves are lower case only', () => {
+    expect(parseCommand('Take A Note: Buy More Brake Fluid')).toEqual({ type: 'note', text: 'Buy more brake fluid' });
+    expect(parseCommand('Tell Claude Code To Run The Tests')).toEqual({ type: 'note', text: 'For Claude Code: Run the tests' });
+    expect(parseCommand('USE HAIKU')).toEqual({ type: 'model', choice: 'haiku' });
+    expect(parseCommand('New Conversation')).toEqual({ type: 'new' });
+    expect(parseCommand('Thank You, Claude')).toEqual({ type: 'stop', thanks: true });
+    expect(isHardStop('STOP')).toBe(true);
+    expect(isSkip('Not Now')).toBe(true);
+    expect(isEmptyNote('PLEASE')).toBe(true);
+    expect(explicitAnswer('My Answer Is Stop')).toBe('Stop');
+  });
+
+  it('can compile its patterns ahead of time without changing what they match', () => {
+    const said = ['stop', 'read my messages again', 'take a note buy milk', 'claude could you use sonnet please', 'what is the capital of france'];
+    const before = said.map((words) => parseCommand(words));
+    expect(() => warmCommands()).not.toThrow();
+    expect(said.map((words) => parseCommand(words))).toEqual(before);
+    expect(before.map((command) => command.type)).toEqual(['stop', 'read', 'note', 'model', 'chat']);
   });
 });

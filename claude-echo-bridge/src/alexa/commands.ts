@@ -21,8 +21,14 @@ export type Command =
 const CLAUDE = '(?:claude|claud|clawed|clawd|clod|cloud|claude\'s|claudes|clouds)';
 const ADDRESSEE = `(?:(?:my |the |all my |all the )?${CLAUDE}(?: code| coat| cowork| co work| desktop| chat)?|cowork|co work|my assistants?|my agents?|the agents?)`;
 
+/** Every whole-utterance pattern, so they can all be compiled when the Worker starts. */
+const PATTERNS: RegExp[] = [];
+
+/** A pattern for the whole utterance. It is only ever run on text from `normalize`, which is lower case. */
 function re(source: string): RegExp {
-  return new RegExp(`^(?:${source})$`, 'i');
+  const pattern = new RegExp(`^(?:${source})$`);
+  PATTERNS.push(pattern);
+  return pattern;
 }
 
 const STOP = re(
@@ -245,4 +251,22 @@ export function explicitAnswer(raw: string): string | null {
   const text = String(raw ?? '').trim();
   const lead = ANSWER_LEAD.exec(text);
   return lead ? text.slice(lead[0].length).trim() || null : null;
+}
+
+/**
+ * Compiles the patterns above. The JavaScript engine compiles a pattern the first two times it is
+ * used, and for this many patterns that costs more processor time than Cloudflare's free plan gives
+ * one request (10 ms). Called while the Worker starts, which has its own, far larger allowance.
+ */
+export function warmCommands(): void {
+  const sample = 'hey claude could you tell me what the weather is like please';
+  for (let run = 0; run < 2; run++) {
+    for (const pattern of PATTERNS) pattern.test(sample);
+    parseCommand(sample);
+    isHardStop(sample);
+    isSkip(sample);
+    isEmptyNote(sample);
+    explicitAnswer(sample);
+    modelChoice(sample);
+  }
 }

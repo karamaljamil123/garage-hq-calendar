@@ -208,7 +208,7 @@ If you would rather create the whole skill from files instead of the console, `n
 The plugin in [`integrations/claude-code`](integrations/claude-code) adds three things to Claude Code:
 
 - the connector (the same one as above, so it is not added twice),
-- spoken notices: "Claude Code finished in *project*. …", "Claude Code needs your approval in *project*", and "Claude Code needs you in *project*" when it is waiting on a question or a form,
+- spoken notices: "Claude Code finished in *project*. …" (it adds "with background work still running" when that is so), "Claude Code needs your approval in *project*", and "Claude Code needs you in *project*" when it is waiting on a question or a form,
 - a skill that teaches Claude how to write for a speaker and when to use each tool.
 
 Install it from a checkout of this repository:
@@ -280,7 +280,7 @@ Paste the regenerated file from `alexa/models/` into the JSON Editor and build t
 
 ## Costs and limits
 
-- **Cloudflare:** the free plan allows 100,000 requests a day, far more than a household uses. It also allows each request only 10 milliseconds of processor time; time spent waiting for Claude or Amazon does not count. The bridge is built to stay inside that, but this has not been measured on a real deployment. If Alexa now and then says there was a problem with the skill's response, open the Worker's **Metrics** tab in Cloudflare and look under **Errors by outcome** for **Exceeded CPU limit**. Cloudflare's paid Workers plan lifts the limit.
+- **Cloudflare:** the free plan allows 100,000 requests a day, far more than a household uses. It also allows each request only 10 milliseconds of processor time; time spent waiting for Claude or Amazon does not count. Most requests need far less. The expensive one is the first spoken answer after a quiet spell: the bridge does what it can while it starts, which has its own, larger allowance, but in local measurements that first answer still needs about as much as the limit allows, and Cloudflare tolerates only the occasional overrun. This has not been tried on a real deployment. If Alexa now and then says there was a problem with the skill's response, open the Worker's **Metrics** tab in Cloudflare and look under **Errors by outcome** for **Exceeded CPU limit**. Cloudflare's paid Workers plan lifts the limit.
 - **Alexa:** a skill in development is free and stays available on your own devices.
 - **Claude API:** pay per use, only for spoken answers. With the default model a typical exchange costs around a cent; `haiku` costs a small fraction of that. See the [pricing page](https://www.anthropic.com/pricing) for current prices.
 - A long answer is spoken a few paragraphs at a time; say "continue" for the next part. One answer is limited to roughly two thousand words.

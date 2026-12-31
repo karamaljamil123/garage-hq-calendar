@@ -231,6 +231,18 @@ describe('Claude Code hook events', () => {
       urgent: false,
     });
     expect(describeHookEvent({ ...base, hook_event_name: 'Stop' })).toEqual({ text: 'Claude Code finished in my shop api.', urgent: false });
+    // Claude Code says what is still going on in the session; "finished" alone would mislead then.
+    const stopped = (extra: Record<string, unknown>) => describeHookEvent({ ...base, hook_event_name: 'Stop', last_assistant_message: 'Waiting for the tests.', ...extra })?.text;
+    expect(stopped({ background_tasks: [{ id: 't1', type: 'shell', status: 'running' }], session_crons: [] })).toBe(
+      'Claude Code finished in my shop api, with background work still running. Waiting for the tests.',
+    );
+    expect(stopped({ background_tasks: [], session_crons: [{ id: 'c1', schedule: '0 9 * * 1-5', recurring: true }] })).toBe(
+      'Claude Code finished in my shop api for now, and has a check scheduled. Waiting for the tests.',
+    );
+    expect(stopped({ background_tasks: [], session_crons: [] })).toBe('Claude Code finished in my shop api. Waiting for the tests.');
+    expect(stopped({ background_tasks: 'not a list' })).toBe('Claude Code finished in my shop api. Waiting for the tests.');
+    // For a helper the lists describe the session that started it, not the helper.
+    expect(describeHookEvent({ hook_event_name: 'SubagentStop', background_tasks: [{ id: 't1' }] })?.text).toBe('A Claude Code helper finished.');
     expect(describeHookEvent({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash', cwd: 'C:\\code\\site' })).toEqual({
       text: 'Claude Code needs your approval in site. Claude needs your permission to use Bash',
       urgent: true,

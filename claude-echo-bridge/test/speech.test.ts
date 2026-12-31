@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { completeSentences, count, escapeSsml, firstSentences, MAX_SPEECH_CHARS, plain, ssml, takeChunk, toSpeakable } from '../src/alexa/speech';
+import { completeSentences, count, escapeSsml, firstSentences, MAX_SPEECH_CHARS, plain, ssml, takeChunk, toSpeakable, warmSpeech } from '../src/alexa/speech';
 
 describe('making text speakable', () => {
   it('strips markdown, code and links', () => {
@@ -71,5 +71,13 @@ describe('building speech', () => {
     expect(plain([' a ', '', 'b'])).toBe('a b');
     expect(count(1, 'message')).toBe('1 message');
     expect(count(0, 'note')).toBe('0 notes');
+  });
+
+  it('can compile its patterns ahead of time without changing what they do', () => {
+    const text = '**Done** — see [the guide](https://example.com/a) 🙂\n- first\n- second';
+    const before = toSpeakable(text);
+    expect(() => warmSpeech()).not.toThrow();
+    expect(toSpeakable(text)).toBe(before);
+    expect(before).toBe('Done — see the guide. first. second');
   });
 });

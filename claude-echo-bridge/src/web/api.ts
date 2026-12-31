@@ -125,10 +125,17 @@ export function describeHookEvent(event: Record<string, unknown>): HookMessage |
   if (name === 'Stop' || name === 'SubagentStop') {
     const summary = firstSentences(toSpeakable(str(event.last_assistant_message)), 220);
     const who = name === 'Stop' ? 'Claude Code' : 'A Claude Code helper';
-    return { text: `${who} finished${where}.${summary ? ` ${summary}` : ''}`, urgent: false };
+    // Claude Code lists what is still going on in the session when it stops (for a helper, the lists
+    // describe the session that started it): work in the background, and check-ins it scheduled.
+    let more = '';
+    if (name === 'Stop' && some(event.background_tasks)) more = ', with background work still running';
+    else if (name === 'Stop' && some(event.session_crons)) more = ' for now, and has a check scheduled';
+    return { text: `${who} finished${where}${more}.${summary ? ` ${summary}` : ''}`, urgent: false };
   }
   return null;
 }
+
+const some = (value: unknown): boolean => Array.isArray(value) && value.length > 0;
 
 /** A "finished" or "needs you" notice is old news by the next day. */
 const HOOK_NOTICE_MINUTES = 12 * 60;

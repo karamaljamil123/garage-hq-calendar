@@ -100,3 +100,22 @@ export function plain(parts: string[]): string {
 export function count(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? '' : 's'}`;
 }
+
+/**
+ * Compiles the patterns these helpers use, for plain text and for text with characters outside
+ * Latin-1 (the engine compiles each pattern separately for the two). See `warmCommands`.
+ */
+export function warmSpeech(): void {
+  const samples = [
+    'First point: it works. Second, see [the guide](https://example.com/guide) for more?\n- one\n- two',
+    'A “quoted” answer — with a dash… and an emoji \u{1F600}.\nNext line',
+  ];
+  for (let run = 0; run < 2; run++) {
+    for (const sample of samples) {
+      const spoken = toSpeakable(sample);
+      completeSentences(spoken);
+      firstSentences(spoken, 20);
+      ssml([spoken, takeChunk(spoken, 10).chunk]);
+    }
+  }
+}
