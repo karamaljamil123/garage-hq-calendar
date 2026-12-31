@@ -852,6 +852,92 @@ describe('taking up what the Echo just offered', () => {
     expect((await asking.say('yes')).speech).toBe('Here it is.');
   });
 
+  it('puts a question from Claude back on the table when it is said again', async () => {
+    // A status report in between offers the waiting message, and turning that down leaves nothing
+    // open. Said again, Claude's question is what "yes" and "no" answer.
+    const s = session(brainSaying('Sure. Do you want the long version?', 'Here it is.'));
+    await s.deps.store.addMessage({ text: 'Tests are green.', from: 'Claude Code' });
+    const first = await s.intent('LeadTellMeIntent', { query: 'about bread' }, { attributes: {}, newSession: true });
+    expect(first.speech).toBe('Sure. Do you want the long version? By the way, you have a message waiting. Say read my messages.');
+    expect(first.attributes).toEqual({ asked: true });
+    expect((await s.say('status')).attributes).toEqual({ offer: 'read' });
+    expect((await s.say('not now')).attributes).toEqual({});
+    const again = await s.say('what was that');
+    expect(again.speech).toBe(first.speech);
+    expect(again.attributes).toEqual({ asked: true });
+    expect((await s.say('yes')).speech).toBe('Here it is.');
+    expect(s.deps.brainCalls.map((c) => c.text)).toEqual(['Tell me about bread', 'Yes']);
+
+    // Straight after the status report too: the offer it made does not outlive the repeat, and
+    // "no" is an answer for Claude, not a goodbye.
+    const direct = session(brainSaying('Sure. Do you want the long version?', 'Fine, the short one it is.'));
+    await direct.deps.store.addMessage({ text: 'Tests are green.', from: 'Claude Code' });
+    await direct.intent('LeadTellMeIntent', { query: 'about bread' }, { attributes: {}, newSession: true });
+    await direct.say('status');
+    expect((await direct.say('say that again')).attributes).toEqual({ asked: true });
+    const no = await direct.say('no');
+    expect(no.speech).toBe('Fine, the short one it is.');
+    expect(no.ended).toBe(false);
+    expect(direct.deps.brainCalls[1]!.text).toBe('No');
+    // The message is still there for the asking.
+    expect((await direct.say('read my messages')).speech).toMatch(/^Message from Claude Code/);
+  });
+
+  it('opens a question from Claude again on a later request, while Claude still knows it asked', async () => {
+    // The session ran out before the answer came. "Alexa, ask Claude Bridge to say that again."
+    const s = session(brainSaying('Do you want the long version?', 'Okay, the short one.'));
+    await s.say('tell me about bread');
+    const again = await s.intent('AMAZON.RepeatIntent', {}, { attributes: {}, newSession: true });
+    expect(again.speech).toBe('Do you want the long version?');
+    expect(again.attributes).toEqual({ asked: true });
+    const no = await s.say('no');
+    expect(no.speech).toBe('Okay, the short one.');
+    expect(no.ended).toBe(false);
+
+    // With a message waiting, the fresh hint is no offer: "yes" answers Claude.
+    const hinted = session(brainSaying('Do you want the long version?', 'Here it is.'));
+    await hinted.say('tell me about bread');
+    await hinted.deps.store.addMessage({ text: 'Tests are green.', from: 'Claude Code' });
+    const repeated = await hinted.intent('AMAZON.RepeatIntent', {}, { attributes: {}, newSession: true });
+    expect(repeated.speech).toBe('Do you want the long version? By the way, you have a message waiting. Say read my messages.');
+    expect(repeated.attributes).toEqual({ asked: true });
+    expect((await hinted.say('yes')).speech).toBe('Here it is.');
+
+    // Hours later Claude no longer has the question, so "no" is a goodbye again.
+    const stale = session(brainSaying('Do you want the long version?'));
+    await stale.say('tell me about bread');
+    stale.deps.tick(5 * 60 * 60 * 1000);
+    const late = await stale.intent('AMAZON.RepeatIntent', {}, { attributes: {}, newSession: true });
+    expect(late.speech).toBe('Do you want the long version?');
+    expect(late.attributes).toEqual({});
+    expect((await stale.say('no')).ended).toBe(true);
+    expect(stale.deps.brainCalls).toHaveLength(1);
+  });
+
+  it('keeps a question of its own apart from one Claude asked when it says it again', async () => {
+    // "What would you like to talk about?" is the bridge speaking: the hint behind it is the offer.
+    const s = session();
+    await s.say('what is two plus two');
+    await s.deps.store.addMessage({ text: 'Tests are green.', from: 'Claude Code' });
+    const fresh = await s.say('start over', { attributes: {}, newSession: true });
+    expect(fresh.speech).toBe('Okay, fresh start. What would you like to talk about? By the way, you have a message waiting. Say read my messages.');
+    expect(fresh.attributes).toEqual({ offer: 'read' });
+    expect((await s.say('not now')).attributes).toEqual({});
+    const again = await s.say('what was that');
+    expect(again.speech).toBe(fresh.speech);
+    expect(again.attributes).toEqual({ offer: 'read' });
+    expect((await s.say('yes')).speech).toMatch(/^Message from Claude Code/);
+
+    // And once Claude's question has been followed by something else, a repeat does not bring it back.
+    const moved = session(brainSaying('Do you want the long version?', 'Bread is baked dough.'));
+    await moved.say('tell me about bread');
+    await moved.say('just the short version');
+    const repeated = await moved.say('what was that');
+    expect(repeated.speech).toBe('Bread is baked dough.');
+    expect(repeated.attributes).toEqual({});
+    expect((await moved.say('no')).ended).toBe(true);
+  });
+
   it('offers the waiting messages, not the lost answer, when a repeat can only say the hint', async () => {
     const never = new Promise<VoiceOutcome>(() => undefined);
     const s = session({ brain: { reply: async () => ({ spoken: '', complete: false, rest: never }) } });

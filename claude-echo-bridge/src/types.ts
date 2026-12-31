@@ -119,12 +119,15 @@ export interface Conversation {
   pending?: PendingAnswer;
   /** Last thing the Echo said, for "repeat that". */
   lastSpeech?: string;
+  /** That speech was a reply from Claude that ended with a question. */
+  lastAsked?: boolean;
 }
 
 export interface ConversationPatch {
   model?: string | null;
   pending?: PendingAnswer | null;
   lastSpeech?: string | null;
+  lastAsked?: boolean;
 }
 
 export interface PairingState {

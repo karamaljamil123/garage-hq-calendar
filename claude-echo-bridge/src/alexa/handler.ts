@@ -204,7 +204,7 @@ export async function handleAlexa(
   }
 
   if (!turn.keepLastSpeech && turn.say.length) {
-    deps.waitUntil(deps.store.patchConversation(ctx.userKey, { lastSpeech: plain(turn.say).slice(0, 6000) }));
+    deps.waitUntil(deps.store.patchConversation(ctx.userKey, { lastSpeech: plain(turn.say).slice(0, 6000), lastAsked: Boolean(turn.asked) }));
   }
   return renderTurn(turn);
 }
@@ -487,12 +487,12 @@ async function onIntent(ctx: Ctx): Promise<Turn> {
   const turn = await run(ctx, heard);
   if (turn.offer || turn.awaiting || turn.end) return turn;
   // A turn that only answered an aside (repeat, help, status, something not understood) leaves the
-  // offer standing.
+  // offer standing, unless it said a question from Claude again.
   const aside =
     heard.type === 'repeat' || heard.type === 'help' || heard.type === 'unheard' || heard.type === 'status' || (heard.type === 'model' && !heard.choice);
   // And while the last thing said stays what a repeat would say, it stays true that Claude asked
   // something with it: after an aside, and when Claude could not be reached with the answer.
-  return { ...turn, ...(aside && offer ? { offer } : {}), ...(ctx.state.asked && turn.keepLastSpeech ? { asked: true } : {}) };
+  return { ...turn, ...(aside && offer && !turn.asked ? { offer } : {}), ...(ctx.state.asked && turn.keepLastSpeech ? { asked: true } : {}) };
 }
 
 /**
@@ -552,8 +552,10 @@ async function run(ctx: Ctx, heard: Heard): Promise<Turn> {
       const hint = WAITING_HINT.exec(said)?.[0] ?? '';
       const last = said.slice(0, said.length - hint.length);
       const after = hint && !ctx.envelope.session?.new ? [hint.trim()] : [];
-      // Said again, the hint is an offer again, unless a "yes" would answer a question from Claude.
-      const read = after.length && !ctx.state.asked ? { offer: 'read' as const } : {};
+      // Said again, a question from Claude is open again for as long as Claude still knows it
+      // asked, and "yes" answers that. Otherwise the hint, said again, is an offer again.
+      const asked = ctx.state.asked || (conv.lastAsked && contextTurns(conv, deps.now()).length > 0);
+      const read = asked ? { asked: true } : after.length ? { offer: 'read' as const } : {};
       if (!CONTINUE_INVITE.test(last)) return { say: [last, ...after], keepLastSpeech: true, ...read };
       // Only invite "continue" again while it would still bring the rest.
       const pending = conv.pending;

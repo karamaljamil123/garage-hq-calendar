@@ -458,7 +458,10 @@ describe('everyday phrases that only look like commands', () => {
       'go with the cheapest', "let's go with the middle one", 'go with the best one', 'try the cheaper one', 'go with the fastest', 'go with the standard one',
       'can we go with the standard one', 'use the regular one', "i'd like to go with the middle one", 'try the fast one', 'go with the default',
       'try a sonnet', 'go with the haiku', 'try the opus',
+      // With "a", a haiku version and a sonnet one are poems to write.
+      'try a haiku version', 'can you try a haiku version', 'could you try a sonnet version please', 'try a sonnet version instead', 'go with a fable one for now',
     ]) chat(said);
+    expect(parseCommand('ask claude to try a haiku version')).toEqual({ type: 'chat', text: 'try a haiku version' });
     for (const [said, choice] of [
       ['try opus', 'opus'], ['go with opus', 'opus'], ['go with the sonnet model', 'sonnet'], ['go with the fast model', 'haiku'], ['try the default model', 'default'],
       ['switch to the regular model', 'default'], ['switch to the usual one', 'default'], ['use the normal one', 'default'],
@@ -467,7 +470,7 @@ describe('everyday phrases that only look like commands', () => {
     }
     // A named model stays named with "one" or "version" behind it.
     for (const [said, choice] of [
-      ['try the opus one', 'opus'], ['go with the sonnet version', 'sonnet'], ['try opus version', 'opus'], ["let's go with the haiku one", 'haiku'], ['go with a fable one for now', 'fable'],
+      ['try the opus one', 'opus'], ['go with the sonnet version', 'sonnet'], ['try opus version', 'opus'], ["let's go with the haiku one", 'haiku'], ['go with the fable one for now', 'fable'],
     ] as const) {
       expect(parseCommand(said), said).toEqual({ type: 'model', choice, vague: true });
     }

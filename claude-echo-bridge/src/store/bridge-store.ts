@@ -278,6 +278,10 @@ export class BridgeStore implements BridgeStoreApi {
       if (patch.lastSpeech === null) delete conv.lastSpeech;
       else conv.lastSpeech = patch.lastSpeech;
     }
+    if (patch.lastAsked !== undefined) {
+      if (patch.lastAsked) conv.lastAsked = true;
+      else delete conv.lastAsked;
+    }
     await this.saveConversation(userKey, conv);
   }
 

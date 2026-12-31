@@ -259,7 +259,8 @@ const MODEL_VAGUE = [
   // Not "the regular one" or "the standard one": a coffee, a size, a plan.
   re(`${MODEL_VERB}(?: the| your)? (?<choice>normal|usual) one${MODEL_TAIL}`),
   re(`${LOOSE_VERB}(?: claude)? (?<choice>${oneOf(MODEL_NAMES)})(?: one| version)?${MODEL_TAIL}`),
-  re(`${LOOSE_VERB} (?:the|a) (?<choice>${oneOf(MODEL_NAMES)}) (?:one|version)${MODEL_TAIL}`),
+  // Not "try a haiku version": that asks for a poem.
+  re(`${LOOSE_VERB} the (?<choice>${oneOf(MODEL_NAMES)}) (?:one|version)${MODEL_TAIL}`),
 ];
 const MODEL_RESET = re('reset (?:the |your )?model');
 
