@@ -1,0 +1,435 @@
+import { describe, expect, it } from 'vitest';
+import { handleAlexa } from '../src/alexa/handler';
+import type { VoiceOutcome, VoiceReply } from '../src/types';
+import { intent, launch, say, sessionEnded, speechOf } from './helpers/alexa-requests.mjs';
+import { makeDeps, type TestDeps, type TestDepsOptions } from './helpers/deps';
+
+/** Drives the skill like a person would: keeps the session attributes between turns. */
+function session(options: TestDepsOptions = {}) {
+  const deps = makeDeps(options);
+  let attributes: Record<string, unknown> = {};
+  /** `settle: false` leaves background work running, for tests where Claude is still writing. */
+  const send = async (envelope: object, opts: Parameters<typeof handleAlexa>[3] & { settle?: boolean } = {}) => {
+    const meta = await deps.store.getMeta();
+    const response = await handleAlexa(deps, envelope as never, meta, { startedAt: Date.now(), ...opts });
+    if (opts.settle !== false) await deps.settle();
+    attributes = response.sessionAttributes ?? {};
+    deps.tick(5000);
+    return { response, speech: speechOf(response), ended: response.response.shouldEndSession === true, attributes };
+  };
+  return {
+    deps,
+    open: (opts: object = {}) => send(launch(opts)),
+    say: (words: string, opts: object = {}) => send(say(words, { attributes, ...opts })),
+    intent: (name: string, slots: Record<string, string> = {}, opts: object = {}) => send(intent(name, slots, { attributes, ...opts })),
+    send,
+  };
+}
+
+const complete = (fullText: string): VoiceReply => ({ spoken: fullText, complete: true, rest: Promise.resolve({ fullText }) });
+const brainSaying = (...answers: string[]) => {
+  let i = 0;
+  return { brain: { reply: async () => complete(answers[Math.min(i++, answers.length - 1)]!) } };
+};
+
+describe('opening the skill', () => {
+  it('greets and keeps listening for free speech', async () => {
+    const s = session();
+    const { response, speech, ended } = await s.open();
+    expect(speech).toBe('Claude here. Go ahead.');
+    expect(ended).toBe(false);
+    expect(response.response.directives).toEqual([
+      {
+        type: 'Dialog.ElicitSlot',
+        slotToElicit: 'query',
+        updatedIntent: { name: 'ChatIntent', confirmationStatus: 'NONE', slots: { query: { name: 'query', confirmationStatus: 'NONE' } } },
+      },
+    ]);
+    expect((await s.deps.store.getMeta()).ownerUserId).toBe('amzn1.ask.account.TESTUSER');
+  });
+
+  it('works as a mailbox when there is no Claude API key', async () => {
+    const s = session({ brainAvailable: false });
+    expect((await s.open()).speech).toMatch(/Claude Bridge is on\. There are no new messages\./);
+    expect((await s.say('what is the weather')).speech).toMatch(/has no Claude API key/);
+    expect((await s.intent('AMAZON.HelpIntent')).speech).toMatch(/Live answers need a Claude API key/);
+    await s.deps.store.addMessage({ text: 'Tests are green.', from: 'Claude Code' });
+    expect((await s.open()).speech).toBe('Message from Claude Code, just now. Tests are green. That is everything.');
+  });
+
+  it('acknowledges the end of a session silently and records skill errors', async () => {
+    const s = session();
+    expect((await s.send(sessionEnded())).response).toEqual({ version: '1.0', response: {} });
+    await s.send({ ...sessionEnded(), request: { type: 'SessionEndedRequest', reason: 'ERROR', error: { type: 'INVALID_RESPONSE', message: 'bad directive' } } });
+    expect((await s.deps.store.getMeta()).lastError?.message).toBe('INVALID_RESPONSE: bad directive');
+  });
+});
+
+describe('messages from Claude sessions', () => {
+  it('reads urgent messages first, then oldest first, exactly once', async () => {
+    const s = session();
+    await s.deps.store.addMessage({ text: 'The report is drafted.', from: 'Cowork' });
+    s.deps.tick(3 * 60_000);
+    await s.deps.store.addMessage({ text: 'The build **passed** ✅', from: 'Claude Code' });
+    await s.deps.store.addMessage({ text: 'Production is down.', from: 'Claude Code', urgent: true });
+    const first = await s.open();
+    expect(first.speech).toBe(
+      'You have 3 new messages. First, from Claude Code, just now. Production is down. Next, from Cowork, 3 minutes ago. The report is drafted. Next, from Claude Code, just now. The build passed That is everything. What would you like to ask?',
+    );
+    expect(first.response.response.card?.content).toContain('Cowork: The report is drafted.');
+    expect((await s.open()).speech).toBe('Claude here. Go ahead.');
+    expect((await s.say('read my messages')).speech).toBe('No new messages.');
+    expect((await s.say('read my messages again')).speech).toMatch(/^Here are your last 3 messages again\./);
+  });
+
+  it('reads a long backlog in parts and holds questions until the messages are done', async () => {
+    const s = session();
+    const long = 'This sentence is here to make the message long. '.repeat(28);
+    for (let i = 0; i < 4; i += 1) await s.deps.store.addMessage({ text: `Number ${i + 1}. ${long}`, from: 'Claude' });
+    await s.deps.store.addMessage({ text: 'Ready to ship?', from: 'Claude Code', kind: 'question' });
+    const first = await s.open();
+    expect(first.speech).toMatch(/You have 4 new messages\./);
+    expect(first.speech).toMatch(/There (is 1 more|are \d more)\. Say read my messages to hear (it|them)\./);
+    expect(first.speech).not.toMatch(/Ready to ship/);
+    expect(first.attributes.awaiting).toBeUndefined();
+    let last = first;
+    for (let i = 0; i < 4 && !last.attributes.awaiting; i += 1) last = await s.say('read my messages');
+    expect(last.speech).toMatch(/Claude Code has a question for you\. Ready to ship\?/);
+  });
+
+  it('mentions waiting messages on a one-shot request, but not while reading them', async () => {
+    const s = session();
+    await s.deps.store.addMessage({ text: 'One.', from: 'Claude' });
+    await s.deps.store.addMessage({ text: 'Two.', from: 'Claude' });
+    const oneShot = await s.intent('LeadWhatIntent', { query: 'is two plus two' }, { newSession: true });
+    expect(oneShot.speech).toBe('You said: What is two plus two By the way, you have 2 messages waiting. Say read my messages.');
+    const inSession = await s.say('and three plus three');
+    expect(inSession.speech).not.toMatch(/By the way/);
+    const read = await s.intent('ReadMessagesIntent', {}, { newSession: true });
+    expect(read.speech).toMatch(/^You have 2 new messages\./);
+    expect(read.speech).not.toMatch(/By the way/);
+  });
+});
+
+describe('questions from Claude sessions', () => {
+  const withQuestion = async (options: TestDepsOptions = {}) => {
+    const s = session(options);
+    const q = await s.deps.store.addMessage({ text: 'Should I merge the pull request?', from: 'Claude Code', kind: 'question' });
+    return { s, q };
+  };
+
+  it('asks, records the spoken answer, and moves on', async () => {
+    const { s, q } = await withQuestion();
+    const asked = await s.open();
+    expect(asked.speech).toBe('Claude Code has a question for you. Should I merge the pull request?');
+    expect(asked.attributes.awaiting).toEqual({ kind: 'answer', id: q.id });
+    expect(asked.response.response.reprompt?.outputSpeech.ssml).toContain('What should I tell Claude Code?');
+    const answered = await s.say('yes but squash the commits first');
+    expect(answered.speech).toBe("Thanks. I'll pass that on to Claude Code. Anything else?");
+    expect(answered.attributes.awaiting).toBeUndefined();
+    const stored = await s.deps.store.getMessage(q.id);
+    expect(stored?.answer).toBe('Yes but squash the commits first');
+    expect(s.deps.brainCalls).toHaveLength(0);
+  });
+
+  it('takes "no", "yes" and command-like words as the answer', async () => {
+    for (const [name, slots, expected] of [
+      ['AMAZON.NoIntent', {}, 'No'],
+      ['AMAZON.YesIntent', {}, 'Yes'],
+      ['ChatIntent', { query: 'read my messages' }, 'Read my messages'],
+      ['LeadWhatIntent', { query: 'about tomorrow instead' }, 'What about tomorrow instead'],
+      ['NoteIntent', { note: 'wait for the review' }, 'Wait for the review'],
+    ] as const) {
+      const { s, q } = await withQuestion();
+      await s.open();
+      await s.intent(name, slots);
+      expect((await s.deps.store.getMessage(q.id))?.answer).toBe(expected);
+    }
+  });
+
+  it('can be skipped, repeated, or left for later', async () => {
+    const { s, q } = await withQuestion();
+    await s.open();
+    const repeated = await s.say('say that again');
+    expect(repeated.speech).toBe('Claude Code has a question for you. Should I merge the pull request?');
+    expect(repeated.attributes.awaiting).toEqual({ kind: 'answer', id: q.id });
+    const help = await s.intent('AMAZON.HelpIntent');
+    expect(help.speech).toBe('Just say your answer for Claude Code, or say skip.');
+    const unheard = await s.intent('AMAZON.FallbackIntent');
+    expect(unheard.speech).toBe("Sorry, I didn't catch that. Claude Code asked: Should I merge the pull request?");
+    expect(unheard.attributes.awaiting).toEqual({ kind: 'answer', id: q.id });
+
+    // "Stop" leaves the question waiting for next time.
+    const stopped = await s.intent('AMAZON.StopIntent');
+    expect(stopped.ended).toBe(true);
+    expect((await s.deps.store.getMessage(q.id))?.deliveredAt).toBeUndefined();
+    expect((await s.open()).attributes.awaiting).toEqual({ kind: 'answer', id: q.id });
+
+    const skipped = await s.say('skip that');
+    expect(skipped.speech).toBe("Okay, I'll leave that one. Anything else?");
+    const after = await s.deps.store.getMessage(q.id);
+    expect(after?.deliveredAt).toBeDefined();
+    expect(after?.answer).toBeUndefined();
+    expect((await s.open()).speech).toBe('Claude here. Go ahead.');
+  });
+
+  it('asks several questions one at a time', async () => {
+    const { s } = await withQuestion();
+    const second = await s.deps.store.addMessage({ text: 'Which region?', from: 'Cowork', kind: 'question' });
+    await s.open();
+    const next = await s.say('yes');
+    expect(next.speech).toBe("Thanks. I'll pass that on to Claude Code. One more. Cowork has a question for you. Which region?");
+    expect(next.attributes.awaiting).toEqual({ kind: 'answer', id: second.id });
+    expect((await s.say('europe')).speech).toBe("Thanks. I'll pass that on to Cowork. Anything else?");
+  });
+
+  it('stops asking after a day', async () => {
+    const { s, q } = await withQuestion();
+    s.deps.tick(25 * 60 * 60 * 1000);
+    expect((await s.open()).speech).toBe('Claude here. Go ahead.');
+    expect((await s.deps.store.getMessage(q.id))?.deliveredAt).toBeDefined();
+  });
+});
+
+describe('voice notes for Claude sessions', () => {
+  it('saves a note in one breath or in two', async () => {
+    const s = session();
+    expect((await s.intent('NoteIntent', { note: 'the staging password changed' })).speech).toBe('Noted. Your Claudes will see it.');
+    expect((await s.say('tell claude code to rerun the tests')).speech).toBe('Noted. Your Claudes will see it.');
+    const prompt = await s.say('take a note');
+    expect(prompt.speech).toBe('What should the note say?');
+    expect(prompt.attributes.awaiting).toEqual({ kind: 'note' });
+    expect((await s.say('what time does the bakery open')).speech).toBe('Noted. Your Claudes will see it.');
+    const notes = await s.deps.store.takeNotes({ peek: true });
+    expect(notes.map((n) => n.text)).toEqual(['The staging password changed', 'For Claude Code: Rerun the tests', 'What time does the bakery open']);
+    expect(s.deps.brainCalls).toHaveLength(0);
+  });
+
+  it('lets "stop" abandon a note', async () => {
+    const s = session();
+    await s.say('take a note');
+    expect((await s.say('never mind')).ended).toBe(true);
+    expect(await s.deps.store.countUnreadNotes()).toBe(0);
+  });
+});
+
+describe('talking to Claude', () => {
+  it('passes the question and earlier turns to Claude and speaks the answer', async () => {
+    const s = session({ ...brainSaying('Paris.', 'About two million.'), env: { VOICE_INSTRUCTIONS: 'I live in Leeds.' } });
+    const one = await s.say('what is the capital of france');
+    expect(one.speech).toBe('Paris.');
+    expect(one.response.response.card).toEqual({ type: 'Simple', title: 'Claude', content: 'You: What is the capital of france\n\nClaude: Paris.' });
+    await s.say('how many people live there');
+    expect(s.deps.brainCalls[1]).toMatchObject({
+      text: 'How many people live there',
+      model: 'claude-opus-5-6',
+      history: [
+        { role: 'user', text: 'What is the capital of france' },
+        { role: 'assistant', text: 'Paris.' },
+      ],
+      context: { locale: 'en-US', extraInstructions: 'I live in Leeds.' },
+    });
+    expect(s.deps.brainCalls[1]!.deadlineMs).toBeGreaterThan(5000);
+  });
+
+  it('treats one-shot question words as part of the question', async () => {
+    const s = session();
+    await s.intent('LeadHowIntent', { query: 'far is the moon' });
+    await s.intent('LeadTellMeIntent', { query: 'a joke about cats' });
+    expect(s.deps.brainCalls.map((c) => c.text)).toEqual(['How far is the moon', 'Tell me a joke about cats']);
+  });
+
+  it('knows a "no" from a goodbye', async () => {
+    const s = session(brainSaying('Do you want the long version?', 'Fine, the short one then.'));
+    const asked = await s.say('explain photosynthesis');
+    expect(asked.attributes.asked).toBe(true);
+    const no = await s.intent('AMAZON.NoIntent');
+    expect(no.ended).toBe(false);
+    expect(s.deps.brainCalls[1]!.text).toBe('No');
+    // The answer was a statement, so now "no" means goodbye.
+    expect((await s.intent('AMAZON.NoIntent')).ended).toBe(true);
+    expect(s.deps.brainCalls).toHaveLength(2);
+  });
+
+  it('ends on stop words and thanks, but not on questions that contain them', async () => {
+    const s = session();
+    expect((await s.say('how do i stop hiccups')).ended).toBe(false);
+    const thanks = await s.say('thank you');
+    expect(thanks.speech).toBe("You're welcome.");
+    expect(thanks.ended).toBe(true);
+    expect(thanks.response.response.directives).toBeUndefined();
+    expect((await s.say('goodbye')).speech).toBe('Okay.');
+    expect((await s.intent('AMAZON.CancelIntent')).ended).toBe(true);
+    expect(s.deps.brainCalls).toHaveLength(1);
+  });
+
+  it('switches model by voice and back', async () => {
+    const s = session({ env: { CLAUDE_MODEL: 'sonnet' } });
+    await s.say('hello');
+    expect((await s.say('use the fast one')).speech).toBe("Okay, I'll use Claude Haiku 5.5 from now on.");
+    await s.say('hello again');
+    expect((await s.intent('SetModelIntent', { model: 'fable' })).speech).toBe("Okay, I'll use Claude Fable 5.2 from now on.");
+    await s.say('and again');
+    expect((await s.say('use the default model')).speech).toBe("Okay, I'll use Claude Sonnet 5.6 from now on.");
+    await s.say('last one');
+    expect(s.deps.brainCalls.map((c) => c.model)).toEqual(['claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-fable-5-2', 'claude-sonnet-5-6']);
+    expect((await s.say('which model are you using')).speech).toMatch(/I'm using Claude Sonnet 5\.6\./);
+  });
+
+  it('forgets on request, and after a long silence', async () => {
+    const s = session();
+    await s.say('my dog is called biscuit');
+    expect((await s.say('start over')).speech).toBe('Okay, fresh start. What would you like to talk about?');
+    await s.say('what is my dog called');
+    expect(s.deps.brainCalls[1]!.history).toEqual([]);
+    await s.say('and my cat');
+    expect(s.deps.brainCalls[2]!.history).toHaveLength(2);
+    s.deps.tick(5 * 60 * 60 * 1000);
+    await s.say('are you still there claude');
+    expect(s.deps.brainCalls[3]!.history).toEqual([]);
+  });
+
+  it('repeats, helps, and admits when it did not catch something', async () => {
+    const s = session(brainSaying('The answer is forty two.'));
+    expect((await s.say('repeat that')).speech).toBe("I haven't said anything yet.");
+    await s.say('what is the answer');
+    expect((await s.intent('AMAZON.RepeatIntent')).speech).toBe('The answer is forty two.');
+    expect((await s.say('help')).speech).toMatch(/^Ask me anything and Claude will answer\./);
+    expect((await s.intent('AMAZON.RepeatIntent')).speech).toBe('The answer is forty two.');
+    expect((await s.intent('AMAZON.FallbackIntent')).speech).toBe("Sorry, I didn't catch that.");
+    expect((await s.intent('ChatIntent', {})).speech).toBe("Sorry, I didn't catch that.");
+    expect((await s.say('status')).speech).toMatch(/Claude Bridge is connected, and I'm using Claude Opus 5\.6\. 0 messages waiting for you, and 0 notes/);
+  });
+
+  it('speaks symbols safely and never reads markdown aloud', async () => {
+    const s = session(brainSaying('Use **AT&T** if x < 5:\n- first\n- second'));
+    const { response, speech } = await s.say('which carrier');
+    expect(response.response.outputSpeech?.ssml).toBe('<speak>Use AT&amp;T if x &lt; 5: first. second</speak>');
+    expect(speech).toBe('Use AT&T if x < 5: first. second');
+  });
+
+  it('reports Claude errors in plain words and keeps a record', async () => {
+    const outcome: VoiceOutcome = { fullText: '', error: { speak: 'Claude is rate limited right now. Try again in a minute.', detail: '429 rate_limit_error' } };
+    const s = session({ brain: { reply: async () => ({ spoken: '', complete: true, rest: Promise.resolve(outcome) }) } });
+    expect((await s.say('hello')).speech).toBe('Claude is rate limited right now. Try again in a minute.');
+    expect((await s.deps.store.getMeta()).lastError).toMatchObject({ where: 'claude', message: '429 rate_limit_error' });
+    const empty = session(brainSaying('   '));
+    expect((await empty.say('hello')).speech).toBe('Sorry, I came up empty on that one. Try asking again.');
+    const broken = session({ brain: { reply: async () => Promise.reject(new Error('boom')) } });
+    expect((await broken.say('hello')).speech).toBe('Sorry, something went wrong on the bridge. Please try again.');
+    expect((await broken.deps.store.getMeta()).lastError).toMatchObject({ where: 'alexa-handler', message: 'boom' });
+  });
+});
+
+describe('answers that do not fit in one turn', () => {
+  it('speaks what is ready at the deadline and the rest on "continue"', async () => {
+    let finish!: (outcome: VoiceOutcome) => void;
+    const rest = new Promise<VoiceOutcome>((resolve) => (finish = resolve));
+    const s = session({ brain: { reply: async () => ({ spoken: 'Bread takes three steps.', complete: false, rest }) } });
+    const first = await s.send(say('how do i make bread'), { settle: false });
+    expect(first.speech).toBe('Bread takes three steps. There is more. Say continue to hear the rest.');
+    expect((await s.deps.store.latestConversation())?.pending).toMatchObject({ done: false });
+
+    const waiting = await s.send(intent('ContinueIntent'), { deadlineMs: 1200, settle: false });
+    expect(waiting.speech).toBe('Still working on it. Say continue again in a moment.');
+
+    finish({ fullText: 'Bread takes three steps. Mix, rest, then bake. Enjoy it warm.' });
+    await s.deps.settle();
+    const done = await s.say('yes');
+    expect(done.speech).toBe('Mix, rest, then bake. Enjoy it warm.');
+    expect(s.deps.brainCalls).toHaveLength(1);
+    const conversation = await s.deps.store.latestConversation();
+    expect(conversation?.pending).toBeUndefined();
+    expect(conversation?.turns.map((t) => [t.role, t.text, t.partial])).toEqual([
+      ['user', 'How do i make bread', undefined],
+      ['assistant', 'Bread takes three steps. Mix, rest, then bake. Enjoy it warm.', undefined],
+    ]);
+    // With nothing left over, "continue" is simply passed to Claude.
+    await s.send(say('continue'), { settle: false });
+    expect(s.deps.brainCalls).toHaveLength(2);
+    expect(s.deps.brainCalls[1]!.text).toBe('Continue');
+  });
+
+  it('says so when nothing is ready yet, and passes on a late failure', async () => {
+    const outcome: VoiceOutcome = { fullText: '', error: { speak: 'Claude took too long to answer. Please try again.', detail: 'timeout' } };
+    const s = session({ brain: { reply: async () => ({ spoken: '', complete: false, rest: Promise.resolve(outcome) }) } });
+    expect((await s.say('summarise war and peace')).speech).toBe("I'm still working on that. Say continue in a moment.");
+    expect((await s.say('continue')).speech).toBe('Claude took too long to answer. Please try again.');
+    expect((await s.deps.store.getMeta()).lastError?.where).toBe('claude');
+  });
+
+  it('splits a very long answer into parts', async () => {
+    const sentence = 'This is one sentence of a long answer about bread. ';
+    const s = session(brainSaying(sentence.repeat(120).trim()));
+    const first = await s.say('tell me everything about bread');
+    expect(first.speech.endsWith('Say continue for more.')).toBe(true);
+    expect(first.speech.length).toBeLessThan(2500);
+    let spoken = first.speech.replace(' Say continue for more.', '');
+    for (let i = 0; i < 5; i += 1) {
+      const next = await s.intent('ContinueIntent');
+      spoken += ` ${next.speech.replace(' Say continue for more.', '')}`;
+      if (!next.speech.endsWith('Say continue for more.')) break;
+    }
+    expect(spoken).toBe(sentence.repeat(120).trim());
+    expect(s.deps.brainCalls).toHaveLength(1);
+  });
+
+  it('drops the leftover when the user moves on to something else', async () => {
+    const rest = Promise.resolve<VoiceOutcome>({ fullText: 'Part one. Part two.' });
+    let calls = 0;
+    const s = session({
+      brain: { reply: async (req) => (calls++ === 0 ? { spoken: 'Part one.', complete: false, rest } : complete(`You said: ${req.text}`)) },
+    });
+    await s.say('first question');
+    expect((await s.say('what about cheese')).speech).toBe('You said: What about cheese');
+    expect((await s.deps.store.latestConversation())?.pending).toBeUndefined();
+  });
+});
+
+describe('the holding phrase', () => {
+  const slowBrain = (ms: number) => ({
+    brain: {
+      reply: async (): Promise<VoiceReply> => {
+        await new Promise((resolve) => setTimeout(resolve, ms));
+        return complete('Done thinking.');
+      },
+    },
+  });
+  const recorder = () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const fetch = (async (url: string, init: RequestInit) => {
+      calls.push({ url: String(url), init });
+      return new Response(null, { status: 204 });
+    }) as unknown as typeof globalThis.fetch;
+    return { calls, fetch };
+  };
+
+  it('is sent through Alexa when Claude is slow', async () => {
+    const { calls, fetch } = recorder();
+    const s = session({ ...slowBrain(120), fetch });
+    const envelope = say('hard question');
+    const { speech } = await s.send(envelope, { holdAfterMs: 20 });
+    expect(speech).toBe('Done thinking.');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe('https://api.amazonalexa.com/v1/directives');
+    expect((calls[0]!.init.headers as Record<string, string>).authorization).toBe('Bearer test-api-access-token');
+    const body = JSON.parse(String(calls[0]!.init.body));
+    expect(body.header.requestId).toBe(envelope.request.requestId);
+    expect(body.directive.type).toBe('VoicePlayer.Speak');
+    expect(['One moment.', 'Let me think.', 'Give me a second.']).toContain(body.directive.speech);
+  });
+
+  it('is skipped when Claude is quick, and never sent anywhere but Amazon', async () => {
+    const quick = recorder();
+    await session({ ...slowBrain(5), fetch: quick.fetch }).send(say('easy question'), { holdAfterMs: 200 });
+    expect(quick.calls).toHaveLength(0);
+
+    const spoofed = recorder();
+    const envelope = say('hard question') as { context: { System: { apiEndpoint: string } } };
+    envelope.context.System.apiEndpoint = 'https://api.amazonalexa.com.evil.example';
+    await session({ ...slowBrain(80), fetch: spoofed.fetch }).send(envelope, { holdAfterMs: 10 });
+    expect(spoofed.calls).toHaveLength(0);
+  });
+});
+
+export type { TestDeps };

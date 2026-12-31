@@ -1,0 +1,120 @@
+import { describe, expect, it } from 'vitest';
+import { isHardStop, isSkip, modelChoice, parseCommand } from '../src/alexa/commands';
+
+const type = (said: string) => parseCommand(said).type;
+
+describe('voice commands', () => {
+  it.each([
+    'stop', 'cancel', 'goodbye', 'bye', "that's all", 'never mind', 'nevermind', 'no', 'nope', 'no thanks', "i'm done", 'okay stop', 'stop please', 'nothing else',
+  ])('"%s" ends the session', (said) => {
+    expect(parseCommand(said)).toEqual({ type: 'stop' });
+  });
+
+  it.each(['thanks', 'thank you', 'thanks claude', 'okay thank you', "thanks that's all"])('"%s" ends it politely', (said) => {
+    expect(parseCommand(said)).toEqual({ type: 'stop', thanks: true });
+  });
+
+  it.each([
+    'how do i stop a nosebleed',
+    'what does cancel culture mean',
+    'no idea what you mean by that',
+    'tell me a joke',
+    'tell me about the roman empire',
+    'remind me to call mum',
+    'what is the status of the artemis program',
+    'read me a poem',
+    'what is new in python three thirteen',
+    'i want a sandwich recipe',
+    'use of force rules in chess',
+    'is it going to rain tomorrow',
+    'continue the story about the dragon',
+    'help me write a toast',
+    'skip rope benefits',
+    'can you repeat the alphabet backwards',
+    'who sent the first text message',
+  ])('"%s" is a question for Claude, not a command', (said) => {
+    expect(parseCommand(said)).toEqual({ type: 'chat', text: said });
+  });
+
+  it.each([
+    'read my messages', 'check my messages', 'any messages', 'do i have any new messages', 'messages', "what's new", 'anything new',
+    'what are my messages', 'what did claude code say', 'what did i miss', 'play my new messages', 'read them',
+  ])('"%s" reads waiting messages', (said) => {
+    expect(parseCommand(said)).toEqual({ type: 'read', again: false });
+  });
+
+  it('"again" replays messages that were already read out', () => {
+    expect(parseCommand('read my messages again')).toEqual({ type: 'read', again: true });
+    expect(parseCommand('read them again')).toEqual({ type: 'read', again: true });
+  });
+
+  it.each([
+    ['take a note buy oat milk', 'Buy oat milk'],
+    ['take a note that the deploy is on friday', 'The deploy is on friday'],
+    ['leave a message for claude code saying run the migration first', 'For Claude Code: Run the migration first'],
+    ['tell claude code to bump the version number', 'For Claude Code: Bump the version number'],
+    ['tell clawed code to fix the login bug', 'For Claude Code: Fix the login bug'],
+    ['tell cowork to draft the quarterly report', 'For Cowork: Draft the quarterly report'],
+    ['tell my claudes that the client moved the deadline', 'The client moved the deadline'],
+    ['ask claude code to check the failing tests', 'For Claude Code: Check the failing tests'],
+    ['remind claude to update the changelog', 'Update the changelog'],
+    ['note to self call the dentist', 'Call the dentist'],
+    ['remember that the wifi password changed', 'The wifi password changed'],
+    ['make a quick note: the server is db two', 'The server is db two'],
+  ])('"%s" becomes a note', (said, text) => {
+    expect(parseCommand(said)).toEqual({ type: 'note', text });
+  });
+
+  it('a note with no content asks for it', () => {
+    expect(parseCommand('take a note')).toEqual({ type: 'note', text: '' });
+    expect(parseCommand('leave a message for claude code')).toEqual({ type: 'note', text: '' });
+  });
+
+  it('"ask claude ..." and "hey claude ..." address the voice itself', () => {
+    expect(parseCommand('ask claude what is the tallest mountain')).toEqual({ type: 'chat', text: 'what is the tallest mountain' });
+    expect(parseCommand('hey claude, how far is the moon')).toEqual({ type: 'chat', text: 'how far is the moon' });
+    expect(parseCommand('Claude what time zone is Lisbon in')).toEqual({ type: 'chat', text: 'what time zone is Lisbon in' });
+    expect(parseCommand('cloud computing explained simply')).toEqual({ type: 'chat', text: 'cloud computing explained simply' });
+  });
+
+  it.each(['new conversation', 'start over', 'start a new chat', 'forget that', 'clear the conversation', 'fresh start', 'reset'])(
+    '"%s" starts a fresh conversation',
+    (said) => expect(type(said)).toBe('new'),
+  );
+
+  it.each([
+    ['use haiku', 'haiku'], ['switch to sonnet', 'sonnet'], ['use the fast one', 'haiku'], ['switch to the smart model', 'opus'],
+    ['use opus please', 'opus'], ['talk to fable', 'fable'], ['use the default model', 'default'], ['i want the fastest one', 'haiku'],
+  ])('"%s" picks a model', (said, choice) => {
+    expect(parseCommand(said)).toEqual({ type: 'model', choice });
+  });
+
+  it('maps spoken model words', () => {
+    expect(modelChoice('Sonnet')).toBe('sonnet');
+    expect(modelChoice('the quick one')).toBe('haiku');
+    expect(modelChoice('claude opus')).toBe('opus');
+    expect(modelChoice('banana')).toBeNull();
+  });
+
+  it.each(['continue', 'go on', 'keep going', 'tell me more', 'the rest', 'okay continue', 'are you done yet'])('"%s" continues', (said) =>
+    expect(type(said)).toBe('continue'),
+  );
+  it.each(['repeat that', 'say that again', 'what did you say', 'pardon'])('"%s" repeats', (said) => expect(type(said)).toBe('repeat'));
+  it.each(['status', 'bridge status', 'which model are you using', 'are you connected'])('"%s" reports status', (said) => expect(type(said)).toBe('status'));
+  it.each(['help', 'what can you do', 'what can i say'])('"%s" gives help', (said) => expect(type(said)).toBe('help'));
+  it.each(['skip', 'skip that', 'ask me later', 'not now'])('"%s" skips', (said) => expect(type(said)).toBe('skip'));
+
+  it('tolerates punctuation, capitals and curly quotes from the recogniser', () => {
+    expect(type('Stop.')).toBe('stop');
+    expect(type('That’s all')).toBe('stop');
+    expect(type('READ MY MESSAGES!')).toBe('read');
+    expect(parseCommand('')).toEqual({ type: 'chat', text: '' });
+  });
+
+  it('separates words that always end the session from a plain "no"', () => {
+    for (const said of ['stop', 'cancel', 'goodbye', 'never mind', 'shut up', 'exit']) expect(isHardStop(said)).toBe(true);
+    for (const said of ['no', 'nope', 'nothing', 'done', 'no thanks', 'stop the deployment']) expect(isHardStop(said)).toBe(false);
+    expect(isSkip('skip that')).toBe(true);
+    expect(isSkip('skip the first step')).toBe(false);
+  });
+});

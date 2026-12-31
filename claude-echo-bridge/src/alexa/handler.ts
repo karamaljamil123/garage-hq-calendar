@@ -3,7 +3,7 @@ import { MODEL_ALIASES, modelLabel, resolveModel } from '../claude/models';
 import { contextTurns } from '../store/bridge-store';
 import type { BridgeMeta, Deps, OutboxMessage } from '../types';
 import { ago, errorMessage } from '../util';
-import { type Command, isHardStop, isSkip, modelChoice, parseCommand } from './commands';
+import { type Command, isHardStop, isSkip, modelChoice, normalize, parseCommand } from './commands';
 import { count, firstSentences, plain, ssml, takeChunk, toSpeakable } from './speech';
 
 // ---------------------------------------------------------------------------
@@ -502,6 +502,7 @@ function remaining(ctx: Ctx): number {
 }
 
 const HOLDING = ['One moment.', 'Let me think.', 'Give me a second.'];
+const AFFIRMATIVE = /^(?:yes|yeah|yep|yup|sure|ok|okay|please|yes please|alright|all right|do it)$/;
 
 /** Says a short holding phrase through Alexa's progressive response API while Claude works. */
 async function sendHolding(ctx: Ctx): Promise<void> {
@@ -541,6 +542,12 @@ async function chat(ctx: Ctx, rawText: string): Promise<Turn> {
   }
 
   const conv = await deps.store.getConversation(userKey);
+  if (conv.pending) {
+    // "Yes" right after "say continue to hear the rest" means continue.
+    if (AFFIRMATIVE.test(normalize(text))) return continueAnswer(ctx, text);
+    // Any other new question replaces what was left of the previous answer.
+    await deps.store.patchConversation(userKey, { pending: null });
+  }
   const history = contextTurns(conv, deps.now()).map((t) => ({ role: t.role, text: t.text }));
   const holdTimer = setTimeout(() => deps.waitUntil(sendHolding(ctx)), ctx.holdAfterMs);
   let reply;

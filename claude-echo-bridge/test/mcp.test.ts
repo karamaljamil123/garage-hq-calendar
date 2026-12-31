@@ -1,0 +1,155 @@
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { describe, expect, it } from 'vitest';
+import { defaultSender, handleMcp } from '../src/mcp/server';
+import { makeDeps, type TestDepsOptions } from './helpers/deps';
+
+/** A real MCP client talking to the connector in-process. */
+async function connect(options: TestDepsOptions = {}, url = 'https://bridge.test/mcp?from=Claude%20Code', mode: 'legacy' | 'auto' = 'auto') {
+  const deps = makeDeps(options);
+  const client = new Client({ name: 'unit-test', version: '1.0.0' }, { versionNegotiation: { mode } });
+  const fetch = ((input: RequestInfo | URL, init?: RequestInit) => handleMcp(deps, new Request(input, init))) as typeof globalThis.fetch;
+  await client.connect(new StreamableHTTPClientTransport(new URL(url), { fetch }));
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const result = await client.callTool({ name, arguments: args });
+    await deps.settle();
+    const text = (result.content as Array<{ text?: string }>).map((c) => c.text ?? '').join('\n');
+    return { text, isError: result.isError === true };
+  };
+  return { deps, client, call };
+}
+
+describe('connector', () => {
+  it.each(['legacy', 'auto'] as const)('describes itself and its tools (%s protocol)', async (mode) => {
+    const { client } = await connect({}, undefined, mode);
+    expect(client.getServerVersion()).toMatchObject({ name: 'claude-echo-bridge', title: 'Echo Bridge' });
+    expect(client.getInstructions()).toMatch(/read aloud by a speaker/);
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => t.name)).toEqual(['echo_say', 'echo_ask', 'echo_get_answer', 'echo_inbox', 'echo_conversation', 'echo_cancel', 'echo_status']);
+    for (const tool of tools) {
+      expect(tool.description!.length).toBeGreaterThan(60);
+      expect(tool.inputSchema.type).toBe('object');
+      expect(tool.annotations).toBeDefined();
+    }
+    const say = tools.find((t) => t.name === 'echo_say')!;
+    expect(say.inputSchema.required).toEqual(['text']);
+    expect(Object.keys(say.inputSchema.properties ?? {})).toEqual(['text', 'from', 'urgent', 'replace_key']);
+    await client.close();
+  });
+
+  it('queues a message under the session name and explains delivery', async () => {
+    const { deps, call } = await connect();
+    const said = await call('echo_say', { text: 'The tests pass.' });
+    expect(said.text).toBe(
+      'Message m1 from "Claude Code". Queued. It is read out the next time the user says "Alexa, open Claude Bridge" (no push add-on is configured, so the Echo stays silent until then).',
+    );
+    await call('echo_say', { text: 'Urgent thing.', from: 'Cowork', urgent: true });
+    const messages = await deps.store.listMessages();
+    expect(messages.map((m) => [m.from, m.urgent])).toEqual([['Claude Code', false], ['Cowork', true]]);
+    expect(await deps.store.getMeta()).toMatchObject({ mcpCalls: 2 });
+  });
+
+  it('replaces an unheard update that used the same key', async () => {
+    const { deps, call } = await connect();
+    await call('echo_say', { text: 'Step 1 of 3 done.', replace_key: 'deploy' });
+    await call('echo_say', { text: 'Step 2 of 3 done.', replace_key: 'deploy' });
+    await call('echo_say', { text: 'Unrelated.' });
+    expect((await deps.store.listMessages()).map((m) => m.text)).toEqual(['Step 2 of 3 done.', 'Unrelated.']);
+  });
+
+  it('reports a spoken message when a push add-on spoke it', async () => {
+    const { deps, call } = await connect({ notifyMethods: ['voicemonkey'], notifyResults: [{ via: 'voicemonkey', ok: true, effect: 'spoken' }] });
+    expect((await call('echo_say', { text: 'Dinner is ready.' })).text).toMatch(/Spoken aloud on the Echo now\.$/);
+    expect(deps.notified).toEqual(['m1']);
+    expect(await deps.store.listMessages({ undeliveredOnly: true })).toEqual([]);
+    // A question is announced, but stays queued so the answer can be collected.
+    expect((await call('echo_ask', { question: 'Red or white?' })).text).toMatch(/Spoken aloud on the Echo now\. The user answers by saying/);
+    expect(await deps.store.listMessages({ undeliveredOnly: true })).toHaveLength(1);
+  });
+
+  it('asks a question and follows it through every outcome', async () => {
+    const { deps, call } = await connect();
+    const asked = await call('echo_ask', { question: 'Deploy now?', from: 'Claude Code' });
+    expect(asked.text).toMatch(/^Question q1 from "Claude Code"\. Queued\./);
+    expect(asked.text).toMatch(/Status: waiting\. The user has not answered yet\. Call echo_get_answer with question_id "q1"/);
+    expect((await call('echo_get_answer', { question_id: 'q1' })).text).toMatch(/^Status: waiting/);
+
+    await deps.store.answerQuestion('q1', 'Yes go ahead');
+    deps.tick(120_000);
+    expect((await call('echo_get_answer', { question_id: ' q1 ' })).text).toBe(
+      'Status: answered (2 minutes ago).\nThe user said: "Yes go ahead"\n(Transcribed from speech, so allow for misheard words.)',
+    );
+
+    await call('echo_ask', { question: 'Second?' });
+    await deps.store.markDelivered(['q2']);
+    expect((await call('echo_get_answer', { question_id: 'q2' })).text).toMatch(/^Status: skipped/);
+
+    await call('echo_ask', { question: 'Third?' });
+    deps.tick(25 * 60 * 60 * 1000);
+    expect((await call('echo_get_answer', { question_id: 'q3' })).text).toMatch(/^Status: expired/);
+    expect((await call('echo_get_answer', { question_id: 'q99' })).text).toMatch(/^Status: unknown/);
+    await call('echo_say', { text: 'plain' });
+    expect((await call('echo_get_answer', { question_id: 'm4' })).text).toMatch(/^Status: not a question/);
+  });
+
+  it('can wait for the answer inside the call', async () => {
+    const { deps, call } = await connect();
+    setTimeout(() => void deps.store.listMessages().then((all) => deps.store.answerQuestion(all[0]!.id, 'blue')), 300);
+    const started = Date.now();
+    const asked = await call('echo_ask', { question: 'Which colour?', wait_seconds: 10 });
+    expect(asked.text).toMatch(/Status: answered/);
+    expect(asked.text).toMatch(/The user said: "blue"/);
+    expect(Date.now() - started).toBeLessThan(6000);
+  }, 15_000);
+
+  it('collects voice notes once, or peeks at them', async () => {
+    const { deps, call } = await connect();
+    expect((await call('echo_inbox')).text).toBe('No new voice notes.');
+    await deps.store.addNote('Buy oat milk');
+    deps.tick(10 * 60_000);
+    await deps.store.addNote('For Claude Code: bump the version');
+    const peeked = await call('echo_inbox', { peek: true });
+    expect(peeked.text).toMatch(/- n1, said 10 minutes ago \(new\): Buy oat milk\n- n2, said just now \(new\): For Claude Code: bump the version$/);
+    const taken = await call('echo_inbox');
+    expect(taken.text).toMatch(/Those 2 new notes are now marked collected\.$/);
+    expect((await call('echo_inbox')).text).toBe('No new voice notes.');
+    const all = await call('echo_inbox', { include_collected: true, limit: 1 });
+    expect(all.text).toMatch(/- n2, said just now \(collected just now by Claude Code\)/);
+    expect(all.text).not.toMatch(/n1/);
+  });
+
+  it('returns the voice conversation, cancels waiting messages and reports status', async () => {
+    const { deps, call } = await connect();
+    expect((await call('echo_conversation')).text).toBe('There is no voice conversation yet.');
+    await deps.store.appendTurns('user-1', [{ role: 'user', text: 'What is the plan' }, { role: 'assistant', text: 'Ship on Friday.' }]);
+    expect((await call('echo_conversation', { limit: 5 })).text).toMatch(/User: What is the plan\nClaude \(voice\): Ship on Friday\.$/);
+
+    await call('echo_say', { text: 'Old news.' });
+    expect((await call('echo_cancel', { id: 'm3' })).text).toBe('Withdrawn. m3 will not be read out.');
+    expect((await call('echo_cancel', { id: 'm3' })).text).toMatch(/^Nothing to withdraw/);
+
+    const status = (await call('echo_status')).text;
+    expect(status).toMatch(/Echo: not connected yet/);
+    expect(status).toMatch(/Voice answers: on, using Claude Opus 5\.6\./);
+    expect(status).toMatch(/Push: none\./);
+    expect(status).toMatch(/Waiting to be read out: 0 \(of which questions: 0\)\. Voice notes not collected yet: 0\./);
+  });
+
+  it('rejects bad input without touching the queue, and survives a storage failure', async () => {
+    const { deps, call } = await connect();
+    expect((await call('echo_say', { text: '' })).isError).toBe(true);
+    expect((await call('echo_say', { text: 'x'.repeat(2000) })).isError).toBe(true);
+    expect((await call('echo_ask', { question: 'ok?', wait_seconds: 9999 })).isError).toBe(true);
+    expect(await deps.store.listMessages()).toEqual([]);
+    const blank = await call('echo_say', { text: '   ' });
+    expect(blank.isError).toBe(true);
+    expect(blank.text).toMatch(/The bridge could not do that: Message text is empty\./);
+  });
+
+  it('names the sender from the address or the client', () => {
+    const req = (url: string, agent = '') => new Request(url, { headers: agent ? { 'user-agent': agent } : {} });
+    expect(defaultSender(req('https://b.test/mcp?from=My%20Laptop'))).toBe('My Laptop');
+    expect(defaultSender(req('https://b.test/mcp', 'claude-code/2.1.0 (cli)'))).toBe('Claude Code');
+    expect(defaultSender(req('https://b.test/mcp', 'Claude-User'))).toBe('Claude');
+    expect(defaultSender(undefined)).toBe('Claude');
+  });
+});
