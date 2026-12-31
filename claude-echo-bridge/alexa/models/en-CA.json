@@ -1,0 +1,910 @@
+{
+  "interactionModel": {
+    "languageModel": {
+      "invocationName": "claude bridge",
+      "modelConfiguration": {
+        "fallbackIntentSensitivity": {
+          "level": "LOW"
+        }
+      },
+      "intents": [
+        {
+          "name": "ChatIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery",
+              "samples": [
+                "{query}"
+              ]
+            }
+          ],
+          "samples": [
+            "ask {query}",
+            "ask claude {query}",
+            "ask it {query}",
+            "question {query}",
+            "hey claude {query}",
+            "claude {query}",
+            "answer {query}",
+            "my answer is {query}",
+            "say {query}"
+          ]
+        },
+        {
+          "name": "NoteIntent",
+          "slots": [
+            {
+              "name": "note",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "take a note {note}",
+            "take a note that {note}",
+            "make a note {note}",
+            "make a note that {note}",
+            "note {note}",
+            "note that {note}",
+            "leave a note {note}",
+            "leave a note that {note}",
+            "leave a message {note}",
+            "leave a message that {note}",
+            "tell claude {note}",
+            "tell claude that {note}",
+            "tell claude to {note}",
+            "tell my claudes {note}",
+            "tell my claudes that {note}",
+            "tell my claudes to {note}",
+            "remind claude {note}",
+            "remind claude to {note}",
+            "remember {note}",
+            "remember that {note}",
+            "send a note {note}",
+            "send a note saying {note}",
+            "leave a note saying {note}",
+            "leave a message saying {note}",
+            "take a note saying {note}",
+            "take a message {note}",
+            "remind my claudes to {note}",
+            "note to self {note}"
+          ]
+        },
+        {
+          "name": "NoteForCodeIntent",
+          "slots": [
+            {
+              "name": "note",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "tell claude code {note}",
+            "tell claude code to {note}",
+            "tell claude code that {note}",
+            "remind claude code to {note}",
+            "remind claude code that {note}",
+            "ask claude code to {note}",
+            "leave a note for claude code {note}",
+            "leave a message for claude code {note}",
+            "note for claude code {note}",
+            "message for claude code {note}"
+          ]
+        },
+        {
+          "name": "NoteForCoworkIntent",
+          "slots": [
+            {
+              "name": "note",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "tell cowork {note}",
+            "tell cowork to {note}",
+            "tell cowork that {note}",
+            "tell co work to {note}",
+            "remind cowork to {note}",
+            "remind cowork that {note}",
+            "ask cowork to {note}",
+            "leave a note for cowork {note}",
+            "leave a message for cowork {note}",
+            "note for cowork {note}",
+            "message for cowork {note}"
+          ]
+        },
+        {
+          "name": "ReadMessagesIntent",
+          "samples": [
+            "read my messages",
+            "read messages",
+            "read my new messages",
+            "read the messages",
+            "check my messages",
+            "check messages",
+            "play my messages",
+            "any messages",
+            "any new messages",
+            "do i have any messages",
+            "do i have messages",
+            "what are my messages",
+            "what messages do i have",
+            "what did claude say",
+            "what did i miss",
+            "what's new",
+            "anything new",
+            "read them",
+            "read them again",
+            "read my messages again"
+          ]
+        },
+        {
+          "name": "ContinueIntent",
+          "samples": [
+            "continue",
+            "go on",
+            "keep going",
+            "carry on",
+            "please continue",
+            "finish",
+            "finish that",
+            "the rest",
+            "read the rest",
+            "what's the rest",
+            "is it ready",
+            "are you done",
+            "continue please"
+          ]
+        },
+        {
+          "name": "NewChatIntent",
+          "samples": [
+            "new conversation",
+            "new chat",
+            "start a new conversation",
+            "start a new chat",
+            "new topic",
+            "forget that",
+            "forget this conversation",
+            "clear the conversation",
+            "reset the conversation",
+            "reset",
+            "fresh start"
+          ]
+        },
+        {
+          "name": "SetModelIntent",
+          "slots": [
+            {
+              "name": "model",
+              "type": "ModelName"
+            }
+          ],
+          "samples": [
+            "use {model}",
+            "use the {model} model",
+            "use {model} model",
+            "switch to {model}",
+            "switch to the {model} model",
+            "change to {model}",
+            "change the model to {model}",
+            "set the model to {model}",
+            "talk to {model}",
+            "let me talk to {model}"
+          ]
+        },
+        {
+          "name": "StatusIntent",
+          "samples": [
+            "status",
+            "bridge status",
+            "what's your status",
+            "what is your status",
+            "are you connected",
+            "are you working",
+            "which model are you using",
+            "what model are you using",
+            "what model is this"
+          ]
+        },
+        {
+          "name": "SkipIntent",
+          "samples": [
+            "skip",
+            "skip it",
+            "skip that",
+            "skip this",
+            "skip the question",
+            "ask me later",
+            "not now",
+            "later",
+            "pass",
+            "i'll answer later"
+          ]
+        },
+        {
+          "name": "AMAZON.YesIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NoIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.RepeatIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.StartOverIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.HelpIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.StopIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.CancelIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NavigateHomeIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.FallbackIntent",
+          "samples": []
+        },
+        {
+          "name": "LeadWhatIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "what {query}"
+          ]
+        },
+        {
+          "name": "LeadWhatsIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "what's {query}"
+          ]
+        },
+        {
+          "name": "LeadWhoIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "who {query}"
+          ]
+        },
+        {
+          "name": "LeadWhosIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "who's {query}"
+          ]
+        },
+        {
+          "name": "LeadWhenIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "when {query}"
+          ]
+        },
+        {
+          "name": "LeadWhereIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "where {query}"
+          ]
+        },
+        {
+          "name": "LeadWhyIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "why {query}"
+          ]
+        },
+        {
+          "name": "LeadHowIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "how {query}"
+          ]
+        },
+        {
+          "name": "LeadWhichIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "which {query}"
+          ]
+        },
+        {
+          "name": "LeadIsIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "is {query}"
+          ]
+        },
+        {
+          "name": "LeadAreIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "are {query}"
+          ]
+        },
+        {
+          "name": "LeadWasIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "was {query}"
+          ]
+        },
+        {
+          "name": "LeadWereIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "were {query}"
+          ]
+        },
+        {
+          "name": "LeadDoIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "do {query}"
+          ]
+        },
+        {
+          "name": "LeadDoesIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "does {query}"
+          ]
+        },
+        {
+          "name": "LeadDidIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "did {query}"
+          ]
+        },
+        {
+          "name": "LeadCanIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "can {query}"
+          ]
+        },
+        {
+          "name": "LeadCouldIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "could {query}"
+          ]
+        },
+        {
+          "name": "LeadWouldIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "would {query}"
+          ]
+        },
+        {
+          "name": "LeadShouldIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "should {query}"
+          ]
+        },
+        {
+          "name": "LeadWillIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "will {query}"
+          ]
+        },
+        {
+          "name": "LeadTellMeIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "tell me {query}"
+          ]
+        },
+        {
+          "name": "LeadGiveMeIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "give me {query}"
+          ]
+        },
+        {
+          "name": "LeadExplainIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "explain {query}"
+          ]
+        },
+        {
+          "name": "LeadDefineIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "define {query}"
+          ]
+        },
+        {
+          "name": "LeadDescribeIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "describe {query}"
+          ]
+        },
+        {
+          "name": "LeadWriteIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "write {query}"
+          ]
+        },
+        {
+          "name": "LeadTranslateIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "translate {query}"
+          ]
+        },
+        {
+          "name": "LeadCalculateIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "calculate {query}"
+          ]
+        },
+        {
+          "name": "LeadSummarizeIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "summarize {query}"
+          ]
+        },
+        {
+          "name": "LeadHelpMeIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "help me {query}"
+          ]
+        },
+        {
+          "name": "LeadSuggestIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "suggest {query}"
+          ]
+        },
+        {
+          "name": "LeadRecommendIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "recommend {query}"
+          ]
+        },
+        {
+          "name": "LeadCompareIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "compare {query}"
+          ]
+        },
+        {
+          "name": "LeadListIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "list {query}"
+          ]
+        },
+        {
+          "name": "LeadNameIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "name {query}"
+          ]
+        },
+        {
+          "name": "LeadFindIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "find {query}"
+          ]
+        },
+        {
+          "name": "LeadShowMeIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "show me {query}"
+          ]
+        },
+        {
+          "name": "LeadIWantIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "i want {query}"
+          ]
+        },
+        {
+          "name": "LeadINeedIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "i need {query}"
+          ]
+        },
+        {
+          "name": "LeadIHaveIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "i have {query}"
+          ]
+        },
+        {
+          "name": "LeadImIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "i'm {query}"
+          ]
+        },
+        {
+          "name": "LeadPleaseIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "please {query}"
+          ]
+        },
+        {
+          "name": "LeadLetsIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "let's {query}"
+          ]
+        },
+        {
+          "name": "LeadIfIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "if {query}"
+          ]
+        },
+        {
+          "name": "LeadThinkIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "think about {query}"
+          ]
+        }
+      ],
+      "types": [
+        {
+          "name": "ModelName",
+          "values": [
+            {
+              "id": "opus",
+              "name": {
+                "value": "opus",
+                "synonyms": [
+                  "the smart one",
+                  "smart",
+                  "the smartest",
+                  "best",
+                  "the best one",
+                  "default",
+                  "the default"
+                ]
+              }
+            },
+            {
+              "id": "sonnet",
+              "name": {
+                "value": "sonnet",
+                "synonyms": [
+                  "balanced",
+                  "the balanced one",
+                  "middle",
+                  "sonet"
+                ]
+              }
+            },
+            {
+              "id": "haiku",
+              "name": {
+                "value": "haiku",
+                "synonyms": [
+                  "fast",
+                  "the fast one",
+                  "quick",
+                  "the quick one",
+                  "fastest",
+                  "cheap",
+                  "hi coo",
+                  "high coo"
+                ]
+              }
+            },
+            {
+              "id": "fable",
+              "name": {
+                "value": "fable",
+                "synonyms": [
+                  "the most capable",
+                  "most capable",
+                  "strongest",
+                  "the strongest one"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "dialog": {
+      "intents": [
+        {
+          "name": "ChatIntent",
+          "confirmationRequired": false,
+          "prompts": {},
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery",
+              "confirmationRequired": false,
+              "elicitationRequired": true,
+              "prompts": {
+                "elicitation": "Elicit.Intent-ChatIntent.IntentSlot-query"
+              }
+            }
+          ]
+        }
+      ],
+      "delegationStrategy": "SKILL_RESPONSE"
+    },
+    "prompts": [
+      {
+        "id": "Elicit.Intent-ChatIntent.IntentSlot-query",
+        "variations": [
+          {
+            "type": "PlainText",
+            "value": "Go ahead."
+          }
+        ]
+      }
+    ]
+  }
+}

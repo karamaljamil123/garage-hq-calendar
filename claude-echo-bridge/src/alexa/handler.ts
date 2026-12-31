@@ -312,7 +312,7 @@ function utterance(name: string, slots: Record<string, AlexaSlot>): string | nul
   if (name === 'ChatIntent') return slotText(slots.query) || null;
   const lead = LEADS.get(name);
   if (lead) return `${lead} ${slotText(slots.query)}`.trim();
-  if (name === 'NoteIntent') return slotText(slots.note) || null;
+  if (NOTE_INTENTS.has(name)) return slotText(slots.note) || null;
   if (name === 'AMAZON.YesIntent') return 'yes';
   if (name === 'AMAZON.NoIntent') return 'no';
   if (name === 'ContinueIntent') return 'continue';
@@ -326,9 +326,12 @@ function interpret(name: string, slots: Record<string, AlexaSlot>): Heard {
   }
   const lead = LEADS.get(name);
   if (lead) return parseCommand(`${lead} ${slotText(slots.query)}`);
+  const noteFor = NOTE_INTENTS.get(name);
+  if (noteFor !== undefined) {
+    const body = sentenceCase(slotText(slots.note));
+    return { type: 'note', text: body ? noteFor + body : '' };
+  }
   switch (name) {
-    case 'NoteIntent':
-      return { type: 'note', text: sentenceCase(slotText(slots.note)) };
     case 'ReadMessagesIntent':
       return { type: 'read', again: false };
     case 'ContinueIntent':
@@ -363,6 +366,13 @@ function interpret(name: string, slots: Record<string, AlexaSlot>): Heard {
       return { type: 'unheard' };
   }
 }
+
+/** Note intents, and the label each puts in front of the note so the right Claude picks it up. */
+const NOTE_INTENTS = new Map<string, string>([
+  ['NoteIntent', ''],
+  ['NoteForCodeIntent', 'For Claude Code: '],
+  ['NoteForCoworkIntent', 'For Cowork: '],
+]);
 
 const HARD_STOP_INTENTS = new Set(['AMAZON.StopIntent', 'AMAZON.CancelIntent', 'AMAZON.NavigateHomeIntent']);
 
