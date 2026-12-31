@@ -113,11 +113,14 @@ describe('hearing a code', () => {
     ["it's one two three and then four five six please", '123456'],
     ['my pairing code is 123 456', '123456'],
     ['for to won ate tree niner', '421839'],
+    ['okay 4 7 1 9 0 2', '471902'],
+    ['um yes it is four seven one nine oh two', '471902'],
+    ['alexa the code is 471902', '471902'],
     ['twenty five', '25'],
     ['seven', '7'],
   ])('"%s" is %s', (said, digits) => expect(spokenDigits(said)).toBe(digits));
 
-  it.each(['', 'code', "what's the weather", 'read my messages', 'four score and seven years ago', 'double', 'one two three go', 'stop'])(
+  it.each(['', 'code', 'okay', 'yes', "what's the weather", 'read my messages', 'four score and seven years ago', 'double', 'one two three go', 'stop'])(
     '"%s" is not a code',
     (said) => expect(spokenDigits(said)).toBeNull(),
   );
@@ -222,6 +225,9 @@ describe('a skill that is not paired', () => {
     // The owner hears why, and the right code does not work until the pause is over or a new code is made.
     expect((await s.send(launch())).speech).toBe(PAUSED);
     expect((await s.send(say(code))).speech).toBe(PAUSED);
+    // A miscounted code gets the same answer, not advice to say the digits again.
+    expect((await s.send(say('1 2 3'))).speech).toBe(PAUSED);
+    expect((await s.send(say('1 2 3'))).ended).toBe(true);
     expect((await s.send(say(await s.code()))).speech).toBe(PAUSED);
     expect((await s.deps.store.getMeta()).skillId).toBeUndefined();
     const fresh = await s.deps.store.unpair();
@@ -250,7 +256,7 @@ describe('what the owner sees while pairing', () => {
     expect(html).toContain('Pair your Echo');
     expect(html).toContain(`${code.slice(0, 3)} ${code.slice(3)}`);
     expect(html).toContain('Echo not paired yet');
-    expect(html).toContain('No Alexa skill has called this bridge yet.');
+    expect(html).toContain('No Alexa skill has been asked for the code yet.');
     expect(html.indexOf('Pair your Echo')).toBeLessThan(html.indexOf('Claude → Echo'));
 
     // The JSON status and the connector's status tool never carry it.
@@ -266,7 +272,7 @@ describe('what the owner sees while pairing', () => {
     await handlePairing(deps, launch() as never, TEST_SKILL_ID);
     await deps.settle();
     deps.tick(3 * 60_000);
-    expect(dashboardLists(await buildStatus(deps, { pairingCode: true }))).toContain('An Alexa skill last called this bridge 3 minutes ago and was asked for the code.');
+    expect(dashboardLists(await buildStatus(deps, { pairingCode: true }))).toContain('An Alexa skill called this bridge 3 minutes ago and was asked for the code.');
 
     const { code } = await deps.store.pairingCode();
     for (let i = 0; i < PAIRING.maxFails; i += 1) await deps.store.tryPair(OTHER_SKILL, wrongCode(code));
@@ -289,6 +295,28 @@ describe('what the owner sees while pairing', () => {
     expect(pairedHtml).toContain('Echo connected');
     expect(pairedHtml).toContain('data-action="unpair"');
     expect(pairedHtml.indexOf('Alexa skill</h2>')).toBeGreaterThan(pairedHtml.indexOf('Voice conversation'));
+  });
+
+  it('does not say a skill was asked for the code when the last call was the forgotten skill at work', async () => {
+    const deps = makeDeps();
+    const { code } = await deps.store.pairingCode();
+    await deps.store.tryPair(TEST_SKILL_ID, code);
+    await deps.store.bump('alexaRequests', { lastAlexaAt: deps.now(), lastAlexaRequest: 'LaunchRequest' });
+    deps.tick(3 * 60_000);
+    await deps.store.unpair();
+    const html = dashboardLists(await buildStatus(deps, { pairingCode: true }));
+    expect(html).toContain('Pair your Echo');
+    expect(html).toContain('No Alexa skill has been asked for the code yet.');
+    expect(html).not.toContain('was asked for the code');
+  });
+
+  it('says the name the skill was given, on the dashboard and to the Claudes', async () => {
+    const deps = makeDeps({ env: { SKILL_NAME: 'Jarvis' } });
+    const status = await buildStatus(deps, { pairingCode: true });
+    expect(status.skillName).toBe('Jarvis');
+    expect(dashboardLists(status)).toContain('“Alexa, open Jarvis”');
+    expect(describeStatus(await buildStatus(deps))).toMatch(/^Echo: not paired yet\. The user pairs it by saying "Alexa, open Jarvis"/);
+    expect(dashboardLists(await buildStatus(makeDeps(), { pairingCode: true }))).toContain('“Alexa, open Claude Bridge”');
   });
 
   it('needs no code when the skill is named in the settings', async () => {

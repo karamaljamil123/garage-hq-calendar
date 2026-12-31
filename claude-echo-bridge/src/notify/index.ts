@@ -1,6 +1,6 @@
 import { toSpeakable } from '../alexa/speech';
 import type { BridgeMeta, Env, Notifier, NotifyResult, OutboxMessage } from '../types';
-import { errorMessage } from '../util';
+import { errorMessage, skillName } from '../util';
 
 /**
  * Optional ways to get the Echo's attention without the user opening the skill first.
@@ -17,7 +17,6 @@ interface Adapter {
   send(message: OutboxMessage, meta: BridgeMeta): Promise<NotifyResult>;
 }
 
-const OPEN_HINT = 'To answer, say: Alexa, open Claude Bridge.';
 /** An add-on that does not answer in this time is treated as failed; the message stays queued. */
 const PUSH_TIMEOUT_MS = 5000;
 const MAX_ANNOUNCEMENT_CHARS = 2000;
@@ -35,15 +34,16 @@ function forSpeaker(text: string): string {
     .trim();
 }
 
-/** What a speaker announcement says for a message or question. */
-export function announcementFor(message: OutboxMessage): string {
+/** What a speaker announcement says for a message or question. `skill` is the name that opens the skill. */
+export function announcementFor(message: OutboxMessage, skill = 'Claude Bridge'): string {
   const from = forSpeaker(message.from) || 'Claude';
   const text = forSpeaker(message.text);
+  const hint = `To answer, say: Alexa, open ${skill}.`;
   const said =
     message.kind === 'question'
       ? text.length <= 240
-        ? `${from} has a question for you. ${text} ${OPEN_HINT}`
-        : `${from} has a question for you. ${OPEN_HINT}`
+        ? `${from} has a question for you. ${text} ${hint}`
+        : `${from} has a question for you. ${hint}`
       : `Message from ${from}. ${text}`;
   return said.slice(0, MAX_ANNOUNCEMENT_CHARS);
 }
@@ -52,7 +52,7 @@ export function announcementFor(message: OutboxMessage): string {
  * Voice Monkey (voicemonkey.io) is a third-party service with its own Alexa skill that can make a
  * speaker talk on demand. Announcement API v3: POST https://api-v3.voicemonkey.io/announce.
  */
-function voiceMonkey(token: string, device: string, deps: NotifyDeps): Adapter {
+function voiceMonkey(token: string, device: string, skill: string, deps: NotifyDeps): Adapter {
   return {
     name: 'voicemonkey',
     async send(message) {
@@ -60,7 +60,7 @@ function voiceMonkey(token: string, device: string, deps: NotifyDeps): Adapter {
         const res = await deps.fetch('https://api-v3.voicemonkey.io/announce', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ token, device, speech: announcementFor(message) }),
+          body: JSON.stringify({ token, device, speech: announcementFor(message, skill) }),
           signal: AbortSignal.timeout(PUSH_TIMEOUT_MS),
         });
         if (res.ok) return { via: 'voicemonkey', ok: true, effect: 'spoken' };
@@ -153,7 +153,7 @@ export function createNotifier(env: Env, deps: NotifyDeps): Notifier {
   const adapters: Adapter[] = [];
   const vmToken = env.VOICEMONKEY_TOKEN?.trim();
   const vmDevice = env.VOICEMONKEY_DEVICE?.trim();
-  if (vmToken && vmDevice) adapters.push(voiceMonkey(vmToken, vmDevice, deps));
+  if (vmToken && vmDevice) adapters.push(voiceMonkey(vmToken, vmDevice, skillName(env), deps));
   const clientId = env.ALEXA_CLIENT_ID?.trim();
   const clientSecret = env.ALEXA_CLIENT_SECRET?.trim();
   if (clientId && clientSecret) adapters.push(proactiveEvents(clientId, clientSecret, deps));

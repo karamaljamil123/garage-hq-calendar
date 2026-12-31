@@ -1,6 +1,6 @@
 import { modelLabel } from '../claude/models';
 import type { StatusSnapshot } from '../types';
-import { ago, escapeHtml as e } from '../util';
+import { ASKED_FOR_CODE, ago, escapeHtml as e } from '../util';
 import { TOKEN_RULE } from './status';
 
 /** The two HTML pages the bridge serves: a public landing page and the owner's dashboard. */
@@ -108,12 +108,12 @@ function pairingCard(s: StatusSnapshot): string {
   }
   const code = s.pairing?.code ?? '';
   return `<div class="card"><h2>Pair your Echo</h2>
-<p>Say <b>“Alexa, open Claude Bridge”</b>. It asks for a pairing code. Say these six digits, one at a time:</p>
+<p>Say <b>“Alexa, open ${e(s.skillName)}”</b>. It asks for a pairing code. Say these six digits, one at a time:</p>
 <p class="code" aria-label="${e(code.split('').join(' '))}">${e(code ? `${code.slice(0, 3)} ${code.slice(3)}` : '——')}</p>
 <p class="meta">${
-    s.lastAlexaAt !== undefined
-      ? `An Alexa skill last called this bridge ${e(ago(s.lastAlexaAt, s.now))} and was asked for the code.`
-      : 'No Alexa skill has called this bridge yet.'
+    s.lastAlexaAt !== undefined && s.lastAlexaRequest === ASKED_FOR_CODE
+      ? `An Alexa skill called this bridge ${e(ago(s.lastAlexaAt, s.now))} and was asked for the code.`
+      : 'No Alexa skill has been asked for the code yet.'
   } Until the code is said, your skill is a stranger to the bridge: it is told how to pair and nothing else. The code changes once it has been used. <button class="quiet" type="button" data-action="new-code">New code</button></p></div>`;
 }
 
@@ -144,11 +144,11 @@ export function dashboardLists(s: StatusSnapshot): string {
             }</div></li>`,
         )
         .join('')
-    : '<li class="dim">Nothing yet. Say “Alexa, tell Claude Bridge to take a note”.</li>';
+    : `<li class="dim">Nothing yet. Say “Alexa, tell ${e(s.skillName)} to take a note”.</li>`;
 
   const turnItems = turns.length
     ? turns.map((t) => `<li><div class="meta">${t.role === 'user' ? 'You' : 'Claude'} · ${e(ago(t.at, s.now))}</div><div>${e(t.text)}</div></li>`).join('')
-    : '<li class="dim">No voice conversation yet. Say “Alexa, open Claude Bridge”.</li>';
+    : `<li class="dim">No voice conversation yet. Say “Alexa, open ${e(s.skillName)}”.</li>`;
 
   const pills = [
     s.skillId

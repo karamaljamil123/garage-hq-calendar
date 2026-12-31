@@ -18,6 +18,9 @@ export interface Env {
   /** Optional. Alexa skill id (amzn1.ask.skill....). When unset, a skill is paired by saying the dashboard's pairing code. */
   ALEXA_SKILL_ID?: string;
 
+  /** Optional. The words that open the skill, when its invocation name was changed from "Claude Bridge". */
+  SKILL_NAME?: string;
+
   /** Optional. Default Claude model id for voice replies. */
   CLAUDE_MODEL?: string;
   /** Optional. low | medium | high. Default low (voice replies must be quick). */
@@ -187,7 +190,8 @@ export interface BridgeStoreApi {
    * Returns notes, oldest first. By default only unread ones, and marks them read
    * (so two Claudes do not both act on the same note). `peek` leaves them unread.
    */
-  takeNotes(opts?: { includeRead?: boolean; peek?: boolean; limit?: number; reader?: string }): Promise<InboxNote[]>;
+  /** `leave`: new notes whose text starts with one of these are returned but not marked collected. */
+  takeNotes(opts?: { includeRead?: boolean; peek?: boolean; limit?: number; reader?: string; leave?: string[] }): Promise<InboxNote[]>;
   countUnreadNotes(): Promise<number>;
 
   // Voice conversation
@@ -293,6 +297,8 @@ export interface Notifier {
 
 export interface StatusSnapshot {
   now: number;
+  /** The words that open the skill ("Alexa, open ..."). */
+  skillName: string;
   /** True when BRIDGE_TOKEN is configured and long enough. */
   tokenConfigured: boolean;
   /** True when a Claude API key is configured (live voice answers work). */

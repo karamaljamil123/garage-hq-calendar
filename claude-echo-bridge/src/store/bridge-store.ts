@@ -175,7 +175,7 @@ export class BridgeStore implements BridgeStoreApi {
   }
 
   async takeNotes(
-    opts: { includeRead?: boolean; peek?: boolean; limit?: number; reader?: string } = {},
+    opts: { includeRead?: boolean; peek?: boolean; limit?: number; reader?: string; leave?: string[] } = {},
   ): Promise<InboxNote[]> {
     const all = await this.inbox();
     const limit = Math.max(1, Math.min(opts.limit ?? 20, LIMITS.inbox));
@@ -185,7 +185,8 @@ export class BridgeStore implements BridgeStoreApi {
     if (!opts.peek) {
       let changed = false;
       for (const n of picked) {
-        if (n.readAt === undefined) {
+        // A note addressed to another Claude stays new for that Claude.
+        if (n.readAt === undefined && !opts.leave?.some((prefix) => n.text.startsWith(prefix))) {
           n.readAt = this.now();
           if (opts.reader) n.readBy = clip(opts.reader, LIMITS.fromChars);
           changed = true;

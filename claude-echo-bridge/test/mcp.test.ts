@@ -1,6 +1,6 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { describe, expect, it } from 'vitest';
-import { defaultSender, handleMcp } from '../src/mcp/server';
+import { defaultSender, handleMcp, notesToLeave } from '../src/mcp/server';
 import { makeDeps, type TestDepsOptions } from './helpers/deps';
 
 /** A real MCP client talking to the connector in-process. */
@@ -33,6 +33,17 @@ describe('connector', () => {
     const say = tools.find((t) => t.name === 'echo_say')!;
     expect(say.inputSchema.required).toEqual(['text']);
     expect(Object.keys(say.inputSchema.properties ?? {})).toEqual(['text', 'from', 'urgent', 'replace_key', 'expires_in_minutes']);
+    await client.close();
+  });
+
+  it('tells the Claudes the name the skill was given', async () => {
+    const { client, call } = await connect({ env: { SKILL_NAME: 'Jarvis' } });
+    expect(client.getInstructions()).toContain('"Alexa, open Jarvis"');
+    expect(client.getInstructions()).not.toContain('Claude Bridge');
+    const { tools } = await client.listTools();
+    expect(tools.find((t) => t.name === 'echo_inbox')!.description).toContain('"Alexa, tell Jarvis to take a note ..."');
+    expect(tools.map((t) => t.description).join(' ')).not.toContain('Claude Bridge');
+    expect((await call('echo_say', { text: 'The tests pass.' })).text).toContain('the next time the user says "Alexa, open Jarvis"');
     await client.close();
   });
 
@@ -124,6 +135,62 @@ describe('connector', () => {
     const all = await call('echo_inbox', { include_collected: true, limit: 1 });
     expect(all.text).toMatch(/- n2, said just now \(collected just now by Claude Code\)/);
     expect(all.text).not.toMatch(/n1/);
+  });
+
+  it('keeps a note addressed to one Claude for that Claude', async () => {
+    const { deps, call } = await connect({}, 'https://bridge.test/mcp?from=My%20Laptop');
+    await deps.store.addNote('Buy oat milk');
+    await deps.store.addNote('For Cowork: Draft the email to the supplier');
+    await deps.store.addNote('For Claude Code: Rerun the tests');
+    const head = 'Voice notes from the Echo, oldest first (transcribed from speech):';
+    const again = 'stay new until that Claude collects them. If that is you, call echo_inbox again with "from" set to that name.';
+
+    // A caller that does not say which Claude it is sees every note, and collects only the plain one.
+    const anyone = await call('echo_inbox');
+    expect(anyone.text).toBe(
+      [
+        head,
+        '- n1, said just now (new): Buy oat milk',
+        '- n2, said just now (new, kept for Cowork): For Cowork: Draft the email to the supplier',
+        '- n3, said just now (new, kept for Claude Code): For Claude Code: Rerun the tests',
+        `That new note is now marked collected. Notes kept for Cowork and Claude Code ${again}`,
+      ].join('\n'),
+    );
+    expect(await deps.store.countUnreadNotes()).toBe(2);
+
+    // Looking without collecting says nothing about collecting.
+    const peeked = await call('echo_inbox', { peek: true, from: 'Claude Code' });
+    expect(peeked.text).toBe(
+      [head, '- n2, said just now (new, kept for Cowork): For Cowork: Draft the email to the supplier', '- n3, said just now (new): For Claude Code: Rerun the tests'].join('\n'),
+    );
+
+    const code = await call('echo_inbox', { from: 'Claude Code' });
+    expect(code.text).toBe(
+      [
+        head,
+        '- n2, said just now (new, kept for Cowork): For Cowork: Draft the email to the supplier',
+        '- n3, said just now (new): For Claude Code: Rerun the tests',
+        `That new note is now marked collected. Notes kept for Cowork ${again}`,
+      ].join('\n'),
+    );
+    // Nothing new for Claude Code now, though it still sees the note that waits for Cowork.
+    expect((await call('echo_inbox', { from: 'Claude Code' })).text).toBe(
+      [head, '- n2, said just now (new, kept for Cowork): For Cowork: Draft the email to the supplier', `Notes kept for Cowork ${again}`].join('\n'),
+    );
+
+    const cowork = await call('echo_inbox', { from: 'Cowork' });
+    expect(cowork.text).toBe([head, '- n2, said just now (new): For Cowork: Draft the email to the supplier', 'That new note is now marked collected.'].join('\n'));
+    expect((await call('echo_inbox', { from: 'Cowork' })).text).toBe('No new voice notes.');
+    const all = await deps.store.takeNotes({ includeRead: true, peek: true });
+    expect(all.map((n) => n.readBy)).toEqual(['My Laptop', 'Cowork', 'Claude Code']);
+  });
+
+  it('tells a Claude by its name which addressed notes are not for it', () => {
+    const code = 'For Claude Code: ';
+    const cowork = 'For Cowork: ';
+    for (const name of ['Claude Code', 'claude-code', 'Claude Code on my laptop', 'My Claude Code session']) expect(notesToLeave(name), name).toEqual([cowork]);
+    for (const name of ['Cowork', 'cowork', 'Claude Cowork', 'Co-work', 'My Cowork']) expect(notesToLeave(name), name).toEqual([code]);
+    for (const name of ['Claude', 'My Laptop', '', 'Claude Desktop', 'Decoder']) expect(notesToLeave(name), name).toEqual([code, cowork]);
   });
 
   it('returns the voice conversation, cancels waiting messages and reports status', async () => {

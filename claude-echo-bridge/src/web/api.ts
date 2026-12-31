@@ -7,9 +7,10 @@ import { buildStatus } from './status';
 /** Plain HTTP endpoints for scripts, automations and Claude Code hooks. All sit behind the bridge token. */
 
 const MAX_BODY_BYTES = 64 * 1024;
+/** Claude Code sends its whole last answer with a "finished" event, so a hook event can be large. */
+const MAX_HOOK_BYTES = 1024 * 1024;
 
-async function readJson(request: Request): Promise<Record<string, unknown> | null> {
-  const raw = await readBodyCapped(request, MAX_BODY_BYTES);
+function parseObject(raw: string | null): Record<string, unknown> | null {
   if (!raw?.trim()) return null;
   try {
     const value: unknown = JSON.parse(raw);
@@ -17,6 +18,10 @@ async function readJson(request: Request): Promise<Record<string, unknown> | nul
   } catch {
     return null;
   }
+}
+
+async function readJson(request: Request): Promise<Record<string, unknown> | null> {
+  return parseObject(await readBodyCapped(request, MAX_BODY_BYTES));
 }
 
 const str = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
@@ -102,6 +107,15 @@ interface HookMessage {
   urgent: boolean;
 }
 
+/** How each kind of notice starts. The endpoint tells notices of one session apart by these. */
+const FINISHED = 'Claude Code finished';
+const NEEDS_APPROVAL = 'Claude Code needs your approval';
+/** The start that "needs you" and "needs your approval" share: whatever held a session up. */
+const NEEDS_YOU_START = 'Claude Code needs you';
+const WAITING = 'Claude Code is waiting for you';
+/** Only the start of a long text is ever spoken; the rest is not worth the processor time. */
+const SPOKEN_PART = 4000;
+
 /** Notification types that mean Claude Code cannot go on without the person. */
 const NEEDS_YOU = new Set(['elicitation_dialog', 'elicitation_url_dialog', 'agent_needs_input', 'quota_auto_resume_stale', 'quota_auto_resume_disabled']);
 
@@ -112,25 +126,24 @@ export function describeHookEvent(event: Record<string, unknown>): HookMessage |
   const where = project ? ` in ${project}` : '';
   if (name === 'Notification') {
     const kind = str(event.notification_type);
-    const detail = firstSentences(toSpeakable(str(event.message)), 200);
+    const detail = firstSentences(toSpeakable(str(event.message).slice(0, SPOKEN_PART)), 200);
     const more = detail ? ` ${detail}` : '';
-    if (kind === 'idle_prompt') return { text: `Claude Code is waiting for you${where}.`, urgent: false };
-    if (kind === 'permission_prompt') return { text: `Claude Code needs your approval${where}.${more}`, urgent: true };
+    if (kind === 'idle_prompt') return { text: `${WAITING}${where}.`, urgent: false };
+    if (kind === 'permission_prompt') return { text: `${NEEDS_APPROVAL}${where}.${more}`, urgent: true };
     if (kind === 'agent_completed') return { text: `A Claude Code background session ended${where}.${more}`, urgent: false };
     // Older versions of Claude Code send no type; their notifications all meant "come back".
-    if (!kind || NEEDS_YOU.has(kind)) return { text: `Claude Code needs you${where}.${more}`, urgent: false };
+    if (!kind || NEEDS_YOU.has(kind)) return { text: `${NEEDS_YOU_START}${where}.${more}`, urgent: false };
     // Sign-in results, answered forms, tasks that resumed by themselves, and types added later.
     return null;
   }
   if (name === 'Stop' || name === 'SubagentStop') {
-    const summary = firstSentences(toSpeakable(str(event.last_assistant_message)), 220);
-    const who = name === 'Stop' ? 'Claude Code' : 'A Claude Code helper';
+    const summary = firstSentences(toSpeakable(str(event.last_assistant_message).slice(0, SPOKEN_PART)), 220);
     // Claude Code lists what is still going on in the session when it stops (for a helper, the lists
     // describe the session that started it): work in the background, and check-ins it scheduled.
     let more = '';
     if (name === 'Stop' && some(event.background_tasks)) more = ', with background work still running';
     else if (name === 'Stop' && some(event.session_crons)) more = ' for now, and has a check scheduled';
-    return { text: `${who} finished${where}${more}.${summary ? ` ${summary}` : ''}`, urgent: false };
+    return { text: `${name === 'Stop' ? FINISHED : 'A Claude Code helper finished'}${where}${more}.${summary ? ` ${summary}` : ''}`, urgent: false };
   }
   return null;
 }
@@ -151,25 +164,50 @@ const IDLE_QUIET_MS = 5 * 60_000;
  * Always answers 200 with {} so a hook can never block or change what Claude Code does.
  */
 export async function apiHook(deps: Deps, request: Request, url: URL): Promise<Response> {
-  const event = await readJson(request);
-  const name = str(event?.hook_event_name);
+  const raw = await readBodyCapped(request, MAX_HOOK_BYTES);
+  if (raw === null) {
+    deps.waitUntil(deps.store.recordError('hook', 'A Claude Code hook event was larger than 1 MB, so no notice was made for it.'));
+    return json({});
+  }
+  const event = parseObject(raw);
+  if (!event) return json({});
+  const name = str(event.hook_event_name);
+  const kind = str(event.notification_type);
   const wanted = (request.headers.get('x-bridge-events')?.trim() || url.searchParams.get('events')?.trim() || 'notification,stop')
     .toLowerCase()
     .split(/[\s,]+/)
     .filter(Boolean);
-  const message = event && wanted.includes(name.toLowerCase()) ? describeHookEvent(event) : null;
-  if (!event || !message) return json({});
   try {
     // One waiting notice per session: the newest state replaces an unheard older one, so
     // "needs your approval" is not read out after that session has already finished.
     const session = str(event.session_id).slice(0, 24) || projectName(str(event.cwd)) || 'session';
-    const tag = name === 'SubagentStop' ? `hook:${session}:helper` : `hook:${session}`;
-    if (str(event.notification_type) === 'idle_prompt') {
-      // Claude Code sends this about a minute after every turn it finishes while you are away.
-      // It must not replace the "finished" notice and its summary, or be said right after it.
+    let tag = name === 'SubagentStop' ? `hook:${session}:helper` : `hook:${session}`;
+    const unheard = (text: string) => (m: { tag?: string; text: string; deliveredAt?: number }) =>
+      m.tag === tag && m.deliveredAt === undefined && m.text.startsWith(text);
+
+    if (name === 'Stop' && !wanted.includes('stop')) {
+      // Not announced, but the session got past whatever held it up: an unheard "needs your
+      // approval" or "needs you" is no longer true. (An announced "finished" replaces it instead.)
+      const stale = (await deps.store.listMessages({ undeliveredOnly: true })).filter(unheard(NEEDS_YOU_START));
+      for (const m of stale) await deps.store.cancelMessage(m.id);
+      return json({});
+    }
+
+    const message = wanted.includes(name.toLowerCase()) ? describeHookEvent(event) : null;
+    if (!message) return json({});
+
+    if (kind === 'idle_prompt' || kind === 'agent_completed') {
+      // Claude Code sends "idle" about a minute after every turn it finishes while you are away, and
+      // "background session ended" beside the session's own "finished". Neither may replace the
+      // "finished" notice and its summary, or be said right after it.
       const now = deps.now();
-      const recent = (await deps.store.listMessages()).some((m) => m.tag === tag && (m.deliveredAt === undefined || now - m.createdAt < IDLE_QUIET_MS));
-      if (recent) return json({});
+      const messages = await deps.store.listMessages();
+      const finished = messages.some((m) => m.tag === tag && m.text.startsWith(FINISHED) && (m.deliveredAt === undefined || now - m.createdAt < IDLE_QUIET_MS));
+      if (finished) return json({});
+      // A second "waiting for you" says nothing new; the first keeps its place and its age.
+      if (kind === 'idle_prompt' && messages.some(unheard(WAITING))) return json({});
+      // Its own slot, so it never replaces what the session itself last reported.
+      if (kind === 'agent_completed') tag = `${tag}:ended`;
     }
     await sayOnEcho(
       deps,

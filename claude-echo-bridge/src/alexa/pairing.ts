@@ -1,4 +1,5 @@
 import type { Deps } from '../types';
+import { ASKED_FOR_CODE } from '../util';
 import { normalize, parseCommand } from './commands';
 import { type AlexaEnvelope, type AlexaResponse, renderTurn } from './handler';
 
@@ -22,7 +23,11 @@ const DIGIT_WORDS: Record<string, string> = {
 const TENS: Record<string, string> = {
   twenty: '2', thirty: '3', forty: '4', fifty: '5', sixty: '6', seventy: '7', eighty: '8', ninety: '9',
 };
-const FILLER = new Set(['the', 'my', 'pairing', 'pair', 'code', 'is', "it's", 'its', 'it', 'number', 'and', 'then', 'dash', 'space', 'please']);
+const FILLER = new Set([
+  'the', 'my', 'pairing', 'pair', 'code', 'is', "it's", 'its', 'it', 'number', 'and', 'then', 'dash', 'space', 'please',
+  // Said before the digits rather than as part of them.
+  'ok', 'okay', 'um', 'uh', 'er', 'yes', 'yeah', 'sure', 'alexa',
+]);
 
 /**
  * The digits in a spoken code ("4 7 1 9 0 2", "four seven one nine oh two", "forty seven nineteen
@@ -87,10 +92,11 @@ export async function handlePairing(
     const { lockedUntil } = await deps.store.pairingCode();
     if (lockedUntil !== undefined) return renderTurn({ say: [PAUSED], end: true });
     // Shown on the dashboard, so its owner can tell that a skill is reaching the bridge at all.
-    deps.waitUntil(deps.store.bump('alexaRequests', { lastAlexaAt: deps.now(), lastAlexaRequest: 'Asked for the pairing code' }));
+    deps.waitUntil(deps.store.bump('alexaRequests', { lastAlexaAt: deps.now(), lastAlexaRequest: ASKED_FOR_CODE }));
     return renderTurn({ say: ['This skill is not paired with your Claude bridge yet.', ASK], reprompt: REPROMPT });
   }
   if (digits.length !== 6) {
+    if ((await deps.store.pairingCode()).lockedUntil !== undefined) return renderTurn({ say: [PAUSED], end: true });
     return renderTurn({
       say: [`I heard ${digits.length === 1 ? '1 digit' : `${digits.length} digits`}, and the pairing code has six. Say them one at a time.`],
       reprompt: REPROMPT,

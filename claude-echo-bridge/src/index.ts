@@ -36,6 +36,7 @@ function readEnv(env: Env, local: boolean): Env {
     BRIDGE_TOKEN: env.BRIDGE_TOKEN,
     ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY,
     ALEXA_SKILL_ID: env.ALEXA_SKILL_ID,
+    SKILL_NAME: env.SKILL_NAME,
     CLAUDE_MODEL: env.CLAUDE_MODEL,
     CLAUDE_EFFORT: env.CLAUDE_EFFORT,
     WEB_SEARCH: env.WEB_SEARCH,
@@ -146,10 +147,10 @@ async function alexaRoute(deps: Deps, request: Request, startedAt: number): Prom
     return json(await handlePairing(deps, envelope, skillId, (reason) => noteRejection(deps, reason)));
   }
   if (!safeEqual(skillId, expected)) {
-    noteRejection(
-      deps,
-      `Refused Alexa skill ${skillId.slice(0, 80)}: this bridge is paired with a different skill (${expected.slice(0, 80)}). If the refused one is yours, forget the paired skill on the dashboard and pair again.`,
-    );
+    const fix = deps.env.ALEXA_SKILL_ID?.trim()
+      ? 'the ALEXA_SKILL_ID setting names a different skill. If the refused one is yours, change ALEXA_SKILL_ID to its ID, or remove the setting and pair by code.'
+      : 'this bridge is paired with a different skill. If the refused one is yours, select Forget this skill on the dashboard and pair again.';
+    noteRejection(deps, `Refused Alexa skill ${skillId.slice(0, 80)}: ${fix} (Accepted skill: ${expected.slice(0, 80)}.)`);
     return json({ error: 'This bridge is paired with a different Alexa skill.' }, 403);
   }
 

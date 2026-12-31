@@ -105,6 +105,18 @@ describe('bridge store', () => {
     await expect(store.addNote('  ')).rejects.toThrow(/empty/);
   });
 
+  it('leaves notes with a given beginning uncollected', async () => {
+    const { store } = makeStore();
+    await store.addNote('For Cowork: draft the summary');
+    await store.addNote('buy milk');
+    const seen = await store.takeNotes({ reader: 'Claude Code', leave: ['For Cowork: '] });
+    expect(seen.map((n) => n.text)).toEqual(['For Cowork: draft the summary', 'buy milk']);
+    expect(await store.countUnreadNotes()).toBe(1);
+    expect((await store.takeNotes({ reader: 'Cowork', leave: ['For Claude Code: '] })).map((n) => n.text)).toEqual(['For Cowork: draft the summary']);
+    expect((await store.takeNotes({ includeRead: true })).map((n) => n.readBy)).toEqual(['Cowork', 'Claude Code']);
+    expect(await store.countUnreadNotes()).toBe(0);
+  });
+
   it('keeps a conversation per user with a bounded history', async () => {
     const { store, tick } = makeStore();
     for (let i = 0; i < LIMITS.turns; i += 1) {

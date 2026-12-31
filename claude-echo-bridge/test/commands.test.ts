@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { explicitAnswer, isEmptyNote, isHardStop, isSkip, modelChoice, parseCommand, warmCommands } from '../src/alexa/commands';
 
 const type = (said: string) => parseCommand(said).type;
+/** A note command; one that names a Claude also carries that Claude's label. */
+const note = (text: string, label = /^For (?:Claude Code|Cowork): /.exec(text)?.[0]) => ({ type: 'note', text, ...(label ? { label } : {}) });
 
 describe('voice commands', () => {
   it.each([
@@ -39,6 +41,11 @@ describe('voice commands', () => {
     'add a reminder to call mum',
     'write a memo on remote work',
     'write a message',
+    'write a note',
+    'write a reminder',
+    'write a note that the server is down',
+    'write a note that i can put in a birthday card',
+    'send a note thanking my neighbour for the cake',
     'note taking apps for students',
     'remember the alamo',
     'remember that time we went to paris',
@@ -73,6 +80,29 @@ describe('voice commands', () => {
     expect(type('would you start over')).toBe('new');
     expect(type('claude, use haiku')).toBe('model');
     expect(parseCommand('can you take a note that the door is open')).toEqual({ type: 'note', text: 'The door is open' });
+    expect(type('hey claude please can you read my messages')).toBe('read');
+    expect(type('okay read my messages')).toBe('read');
+    expect(type('um start over')).toBe('new');
+    expect(type('read my messages claude')).toBe('read');
+    expect(type('read my messages now')).toBe('read');
+    expect(type('ask claude to read my messages')).toBe('read');
+    expect(type("i'd like to start over")).toBe('new');
+    expect(type('i want to use opus')).toBe('model');
+    expect(type("let's start again")).toBe('new');
+    expect(type('can we start over')).toBe('new');
+    expect(parseCommand('i want to leave a note')).toEqual({ type: 'note', text: '' });
+  });
+
+  it('leaves a request alone when only its wrapping makes it look like a command', () => {
+    // "Can you help me" opens a conversation; "help" asks what the skill can do.
+    for (const said of ['can you help', 'can you help me', 'could you help me please', 'i want you to help me', 'ask claude to help']) {
+      expect(type(said)).toBe('chat');
+    }
+    for (const said of ['well done', 'oh no', 'so stop', 'and then what happened', 'no cloud', 'i want help']) {
+      expect(['chat', 'stop']).toContain(type(said));
+    }
+    expect(type('well done')).toBe('chat');
+    expect(type('oh no')).toBe('chat');
   });
 
   it('"again" replays messages that were already read out', () => {
@@ -97,21 +127,23 @@ describe('voice commands', () => {
     ['note buy oat milk', 'Buy oat milk'],
     ['note that the gate code changed', 'The gate code changed'],
     ['remember to renew the domain', 'Renew the domain'],
-    ['write a note that the server is down', 'The server is down'],
+    ['add a note that the server is down', 'The server is down'],
     ['add a note buy stamps', 'Buy stamps'],
     ['send a message to claude code saying the tests fail', 'For Claude Code: The tests fail'],
     ['save a note for cowork the client wants a call', 'For Cowork: The client wants a call'],
   ])('"%s" becomes a note', (said, text) => {
-    expect(parseCommand(said)).toEqual({ type: 'note', text });
+    expect(parseCommand(said)).toEqual(note(text));
   });
 
   it('a note with no content asks for it', () => {
     expect(parseCommand('take a note')).toEqual({ type: 'note', text: '' });
-    expect(parseCommand('leave a message for claude code')).toEqual({ type: 'note', text: '' });
+    // The Claude it names is remembered for when the words arrive.
+    expect(parseCommand('leave a message for claude code')).toEqual({ type: 'note', text: '', label: 'For Claude Code: ' });
+    expect(parseCommand('i have a message for cowork')).toEqual({ type: 'note', text: '', label: 'For Cowork: ' });
     // Politeness and "of that" are not the note.
     expect(parseCommand('take a note please')).toEqual({ type: 'note', text: '' });
     expect(parseCommand('make a note of that')).toEqual({ type: 'note', text: '' });
-    expect(parseCommand('write a note')).toEqual({ type: 'note', text: '' });
+    expect(parseCommand('add a note')).toEqual({ type: 'note', text: '' });
     expect(isEmptyNote('please')).toBe(true);
     expect(isEmptyNote('')).toBe(true);
     expect(isEmptyNote('please water the plants')).toBe(false);
@@ -130,11 +162,21 @@ describe('voice commands', () => {
   it('"ask claude ..." and "hey claude ..." address the voice itself', () => {
     expect(parseCommand('ask claude what is the tallest mountain')).toEqual({ type: 'chat', text: 'what is the tallest mountain' });
     expect(parseCommand('hey claude, how far is the moon')).toEqual({ type: 'chat', text: 'how far is the moon' });
-    expect(parseCommand('Claude what time zone is Lisbon in')).toEqual({ type: 'chat', text: 'what time zone is Lisbon in' });
+    expect(parseCommand('Claude, what time zone is Lisbon in')).toEqual({ type: 'chat', text: 'what time zone is Lisbon in' });
     expect(parseCommand('cloud computing explained simply')).toEqual({ type: 'chat', text: 'cloud computing explained simply' });
   });
 
-  it.each(['new conversation', 'start over', 'start a new chat', 'forget that', 'clear the conversation', 'fresh start', 'reset'])(
+  it.each([
+    'claude code is slow today',
+    'Claude Monet who was he',
+    'hey claude code keeps crashing what should i check',
+    'okay cloud storage what is it',
+    'ask claude opus or sonnet which is cheaper',
+  ])('keeps a name that "%s" is about', (said) => {
+    expect(parseCommand(said)).toEqual({ type: 'chat', text: said });
+  });
+
+  it.each(['new conversation', 'start over', 'start a new chat', 'forget everything', 'clear the conversation', 'fresh start', 'reset'])(
     '"%s" starts a fresh conversation',
     (said) => expect(type(said)).toBe('new'),
   );
@@ -180,8 +222,8 @@ describe('voice commands', () => {
   });
 
   it('reads capitals the same way, since the patterns themselves are lower case only', () => {
-    expect(parseCommand('Take A Note: Buy More Brake Fluid')).toEqual({ type: 'note', text: 'Buy more brake fluid' });
-    expect(parseCommand('Tell Claude Code To Run The Tests')).toEqual({ type: 'note', text: 'For Claude Code: Run the tests' });
+    expect(parseCommand('Take A Note: Buy More Brake Fluid')).toEqual(note('Buy More Brake Fluid'));
+    expect(parseCommand('Tell Claude Code To Run The Tests')).toEqual(note('For Claude Code: Run The Tests'));
     expect(parseCommand('USE HAIKU')).toEqual({ type: 'model', choice: 'haiku' });
     expect(parseCommand('New Conversation')).toEqual({ type: 'new' });
     expect(parseCommand('Thank You, Claude')).toEqual({ type: 'stop', thanks: true });
@@ -189,6 +231,182 @@ describe('voice commands', () => {
     expect(isSkip('Not Now')).toBe(true);
     expect(isEmptyNote('PLEASE')).toBe(true);
     expect(explicitAnswer('My Answer Is Stop')).toBe('Stop');
+  });
+
+  it.each([
+    // Asking the voice to write something for somebody is work for Claude, however it is put.
+    'write a message asking my landlord to fix the heating',
+    'write me a message i can send to my landlord',
+    'can you write me a message asking for a refund',
+    'could you write a note thanking the team',
+    'write a message to my assistant saying i will be late',
+    'send a message to my agent saying i accept the offer',
+    'a message to my assistant saying call the client',
+    'tell my assistant to book a table for two',
+    'tell the agent i want a refund',
+    'let my agent know i am late',
+    'ask the cloud provider about pricing',
+    'tell the cloud team the outage is over',
+    'remember that restaurant we talked about',
+    'remember that joke you told me',
+    'write a note buy stamps',
+    'draft a note to the neighbours about the party',
+    // Follow-ups in a conversation, not commands.
+    'what did he say',
+    'what did she say',
+    'what did they say about the merger',
+    'what did it say',
+    'read it',
+    'say it',
+    'forget it',
+    'forget that',
+    'clear that',
+    'what model is that',
+    'what are my options',
+    'options',
+    'any news',
+    'change the subject',
+    'note the difference between a virus and a bacterium',
+    "remember that song by coldplay what's it called",
+    'remember this conversation next time',
+    'put that down',
+    'write down the steps',
+  ])('"%s" goes to Claude', (said) => {
+    expect(type(said)).toBe(said === 'write down the steps' ? 'note' : 'chat');
+  });
+
+  it.each([
+    ['write this down', ''],
+    ['jot this down', ''],
+    ['take this down', ''],
+    ['note this down', ''],
+    ['new note', ''],
+    ['take a note claude', ''],
+    ['leave claude code a note', ''],
+    ['write a message to claude code', ''],
+    ['write down buy stamps', 'Buy stamps'],
+    ['jot down call the plumber', 'Call the plumber'],
+    ['note down buy milk', 'Buy milk'],
+    ['note this down the gate code changed', 'The gate code changed'],
+    ['write down a note call the plumber', 'Call the plumber'],
+    ['note for claude code run the tests', 'For Claude Code: Run the tests'],
+    ['message for cowork the client moved the meeting', 'For Cowork: The client moved the meeting'],
+    ['send claude code a note the tests fail', 'For Claude Code: The tests fail'],
+    ['write a message to claude code saying the build is red', 'For Claude Code: The build is red'],
+    ['leave cowork a message saying call the client', 'For Cowork: Call the client'],
+    ['remember this the gate code is four five two one', 'The gate code is four five two one'],
+  ])('"%s" is a note', (said, text) => {
+    expect(parseCommand(said)).toEqual(text ? note(text) : expect.objectContaining({ type: 'note', text: '' }));
+  });
+
+  it('keeps a note as it was said: decimals, symbols and capitals', () => {
+    expect(parseCommand('take a note the budget is 3.5 million')).toEqual(note('The budget is 3.5 million'));
+    expect(parseCommand('Take a note: bump to v2.0.1, then tag it.')).toEqual(note('Bump to v2.0.1, then tag it.'));
+    expect(parseCommand('note that parking was $5 (cash only)')).toEqual(note('Parking was $5 (cash only)'));
+    expect(parseCommand('tell Claude Code to ship PR #12 at 5:30 p.m.')).toEqual(note('For Claude Code: Ship PR #12 at 5:30 p.m.'));
+    expect(parseCommand('remember that the Wi-Fi password is Tiger_42!')).toEqual(note('The Wi-Fi password is Tiger_42!'));
+    expect(parseCommand('okay, take a note: growth was 12% in Q3')).toEqual(note('Growth was 12% in Q3'));
+    expect(parseCommand('take a note   the café opens at 9')).toEqual(note('The café opens at 9'));
+  });
+
+  it.each([
+    'stop talking', 'stop it', "that's enough", 'enough', 'good night', 'see you later', "i'm finished", 'all done', 'that will be all', 'we are done',
+    'no more', "i'm good", "no that's all", "no that's it", "that's everything", 'quiet', 'end conversation', 'finished', 'just stop',
+  ])('"%s" also ends the session', (said) => expect(type(said)).toBe('stop'));
+
+  it('ends politely on thanks with a goodbye', () => {
+    expect(parseCommand('thank you goodbye')).toEqual({ type: 'stop', thanks: true });
+    expect(parseCommand('thanks claude good night')).toEqual({ type: 'stop', thanks: true });
+  });
+
+  it.each([
+    'what messages are there', 'what are the messages', 'read all messages', 'did claude code say anything', 'did anyone leave a message',
+    'is there anything waiting', 'is there anything for me', 'do you have any messages for me', 'next message', 'read the next message',
+    'read the rest of my messages', 'tell me my messages', 'let me hear my messages', 'read my notifications', 'any updates', 'what did my claudes say',
+    'what did the agents say', 'what did cowork want',
+  ])('"%s" also reads messages', (said) => expect(parseCommand(said)).toEqual({ type: 'read', again: false }));
+
+  it.each(['repeat my messages', 'read my last messages again', 'read the last message again', 'replay my messages'])('"%s" replays messages', (said) =>
+    expect(parseCommand(said)).toEqual({ type: 'read', again: true }),
+  );
+
+  it.each([
+    "let's start over", 'clear history', 'reset conversation', 'clear conversation', 'clear chat', 'restart', 'begin again', 'delete the conversation',
+    'new conversation claude', 'forget everything',
+  ])('"%s" also starts a fresh conversation', (said) => expect(type(said)).toBe('new'));
+
+  it.each([
+    ['use sonnet instead', 'sonnet'], ['switch back to opus', 'opus'], ['switch back to the default', 'default'], ['go back to the default', 'default'],
+    ['reset the model', 'default'], ['use opus 5', 'opus'], ['use the smarter model', 'opus'], ['use the cheaper model', 'haiku'],
+  ])('"%s" also picks a model', (said, choice) => expect(parseCommand(said)).toEqual({ type: 'model', choice }));
+
+  it.each(['next', 'keep reading', 'read more', 'yeah go on', 'tell me the rest', "what's the rest", "i'm ready", 'is it done', 'are you finished'])(
+    '"%s" also continues',
+    (said) => expect(type(said)).toBe('continue'),
+  );
+
+  it.each([
+    'say again', 'sorry', 'what', 'huh', 'excuse me', "i didn't catch that", 'i did not catch that', 'repeat the last thing', 'repeat the question',
+    'can you repeat the question', 'what was the question', 'tell me again', 'once more', 'i missed that', 'read it again', 'read that again', 'play it again',
+  ])('"%s" also repeats', (said) => expect(type(said)).toBe('repeat'));
+
+  it.each(["what's the status", 'is the bridge working', 'which claude is this', 'what version are you'])('"%s" also reports status', (said) =>
+    expect(type(said)).toBe('status'),
+  );
+  it.each(['what are the commands', 'what do i say', 'i need help', 'instructions'])('"%s" also gives help', (said) => expect(type(said)).toBe('help'));
+  it.each(['skip that one', 'skip this one', 'skip for now', 'next question', 'ask me again later'])('"%s" also skips', (said) => {
+    expect(parseCommand(said)).toEqual({ type: 'skip', text: said });
+    expect(isSkip(said)).toBe(true);
+  });
+
+  it('does not take an answer for a command while a question waits', () => {
+    // These can be the answer itself, so only the plain forms count.
+    for (const said of ["i don't know", 'leave it', 'ignore that', 'not yet', 'quiet', 'i want to stop', "let's cancel", 'um stop']) {
+      expect(isSkip(said)).toBe(false);
+      expect(isHardStop(said)).toBe(false);
+    }
+    for (const said of ['stop talking', 'stop it', 'please stop', 'claude stop', 'just stop']) expect(isHardStop(said)).toBe(true);
+  });
+
+  it.each([
+    // About a person or a thing, not dictation for the Claudes.
+    'can i leave a note for the mailman',
+    'i want to leave a note for my neighbour what should it say',
+    'leave a note for my wife saying i will be late',
+    'new note app for android which is best',
+    'reminder for cowork spaces near me',
+    'tell cowork spaces near me to open earlier',
+    // "Claude" here may be the voice itself, or a company, not another session.
+    'a message to claude from anthropic what is it',
+    'i have a message for claude',
+    'did someone say something',
+    'what now',
+    'take this down a notch',
+    'well done',
+    'oh no',
+    'so what',
+    'yes thanks for asking how are you',
+  ])('"%s" is left for Claude', (said) => {
+    expect(parseCommand(said)).toEqual({ type: 'chat', text: said });
+  });
+
+  it('still takes the same shapes as notes when they are dictation', () => {
+    expect(parseCommand('leave a note for cowork saying draft the summary')).toEqual(note('For Cowork: Draft the summary'));
+    expect(parseCommand('i have a message for claude code')).toEqual({ type: 'note', text: '', label: 'For Claude Code: ' });
+    expect(parseCommand('a message for my claude')).toEqual({ type: 'note', text: '' });
+    expect(parseCommand('can i leave a note')).toEqual({ type: 'note', text: '' });
+    expect(parseCommand('write this down for me the gate code is 4521')).toEqual(note('The gate code is 4521'));
+    expect(parseCommand('write down milk eggs and bread')).toEqual(note('Milk eggs and bread'));
+    expect(parseCommand('note down')).toEqual({ type: 'note', text: '' });
+    expect(parseCommand('take a note of the address 12 high street')).toEqual(note('The address 12 high street'));
+    expect(parseCommand('did anyone leave a message')).toEqual({ type: 'read', again: false });
+  });
+
+  it('ends on "no thank you" however it is finished', () => {
+    for (const said of ['no thank you', 'no thanks that is all', "no thank you that's all", 'no thank you that will be all']) {
+      expect(parseCommand(said), said).toEqual({ type: 'stop' });
+    }
+    expect(parseCommand('thank you that is all')).toEqual({ type: 'stop', thanks: true });
   });
 
   it('can compile its patterns ahead of time without changing what they match', () => {

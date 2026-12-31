@@ -1,6 +1,6 @@
 import { modelLabel, resolveModel } from '../claude/models';
 import type { Deps, Env, StatusSnapshot } from '../types';
-import { ago } from '../util';
+import { ago, skillName } from '../util';
 
 /** Shorter tokens are refused: the token is the only thing protecting the connector and the API. */
 export const MIN_TOKEN_CHARS = 16;
@@ -30,6 +30,7 @@ export async function buildStatus(deps: Deps, options: { pairingCode?: boolean }
   const skillId = envSkill || meta.skillId || undefined;
   const snapshot: StatusSnapshot = {
     now: deps.now(),
+    skillName: skillName(deps.env),
     tokenConfigured: tokenConfigured(deps.env),
     claudeConfigured: deps.brain.available,
     model: resolveModel(deps.env),
@@ -72,7 +73,7 @@ export function describeStatus(s: StatusSnapshot): string {
         ? `Echo: connected. Last heard from the Echo ${ago(s.lastAlexaAt, s.now)}.`
         : 'Echo: a skill id is configured, but the Echo has not called the bridge yet.'
       : s.lastAlexaAt === undefined && !s.pairing?.lockedUntil
-        ? 'Echo: not paired yet. The user pairs it by saying "Alexa, open Claude Bridge" and then the six-digit code shown on their bridge dashboard.'
+        ? `Echo: not paired yet. The user pairs it by saying "Alexa, open ${s.skillName}" and then the six-digit code shown on their bridge dashboard.`
         : `Echo: not paired. ${s.pairing?.lockedUntil ? 'Pairing is paused after too many wrong codes; the bridge dashboard explains how to resume.' : 'The bridge dashboard shows the six-digit code to say to the Echo.'}`,
   );
   lines.push(
@@ -83,7 +84,7 @@ export function describeStatus(s: StatusSnapshot): string {
   lines.push(
     s.pushMethods.length
       ? `Push: ${s.pushMethods.join(', ')}.`
-      : 'Push: none. Messages are read out when the user says "Alexa, open Claude Bridge".',
+      : `Push: none. Messages are read out when the user says "Alexa, open ${s.skillName}".`,
   );
   lines.push(
     `Waiting to be read out: ${s.waitingMessages} (of which questions: ${s.openQuestions}). Voice notes not collected yet: ${s.unreadNotes}.`,

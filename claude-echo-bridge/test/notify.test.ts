@@ -61,6 +61,15 @@ describe('push add-ons', () => {
     expect(calls[0]!.signal).toBeInstanceOf(AbortSignal);
   });
 
+  it('names the skill as its owner renamed it', async () => {
+    const question = message({ kind: 'question', text: 'Deploy now?' });
+    expect(announcementFor(question, 'Jarvis')).toBe('Claude Code has a question for you. Deploy now? To answer, say: Alexa, open Jarvis.');
+    const { calls, fetch } = recorder(() => Response.json({ success: true }));
+    const notifier = createNotifier({ VOICEMONKEY_TOKEN: 'vm-token', VOICEMONKEY_DEVICE: 'office-dot', SKILL_NAME: 'Jarvis' } as Env, { fetch, now: () => 0 });
+    await notifier.notify(question, meta());
+    expect(JSON.parse(calls[0]!.body).speech).toBe('Claude Code has a question for you. Deploy now? To answer, say: Alexa, open Jarvis.');
+  });
+
   it('gives up on an add-on that does not answer', async () => {
     const hanging = ((_url: string, init: RequestInit = {}) =>
       new Promise((_resolve, reject) => init.signal?.addEventListener('abort', () => reject(init.signal!.reason)))) as unknown as typeof fetch;
@@ -180,6 +189,79 @@ describe('Claude Code hook notices', () => {
     await post(deps, idle);
     await post(deps, { ...idle, session_id: 's-quiet' });
     expect((await deps.store.listMessages({ undeliveredOnly: true })).map((m) => m.text)).toEqual(['Claude Code is waiting for you in site.', 'Claude Code is waiting for you in site.']);
+  });
+
+  it('withdraw a "needs your approval" notice once the session has moved on, even when "finished" is not announced', async () => {
+    const only = '?events=notification';
+    const approval = { ...event, hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' };
+    const idle = { ...event, hook_event_name: 'Notification', notification_type: 'idle_prompt', message: 'Claude is waiting for your input' };
+    const unheard = async (deps: ReturnType<typeof makeDeps>) => (await deps.store.listMessages({ undeliveredOnly: true })).map((m) => m.text);
+
+    const deps = makeDeps();
+    await post(deps, approval, only);
+    expect(await unheard(deps)).toEqual(['Claude Code needs your approval in site. Claude needs your permission to use Bash']);
+    deps.tick(20 * 60_000);
+    // Approved at the keyboard; Claude worked on and stopped. Nothing is announced, and nothing is waiting any more.
+    await post(deps, { ...event, hook_event_name: 'Stop', last_assistant_message: 'All done.' }, only);
+    expect(await unheard(deps)).toEqual([]);
+    deps.tick(60_000);
+    await post(deps, idle, only);
+    expect(await unheard(deps)).toEqual(['Claude Code is waiting for you in site.']);
+    // A second "waiting" a while later is the same news, not a second notice.
+    deps.tick(30 * 60_000);
+    await post(deps, idle, only);
+    expect(await unheard(deps)).toEqual(['Claude Code is waiting for you in site.']);
+
+    // Without the Stop in between, "waiting for you" still replaces the stale approval notice.
+    const direct = makeDeps();
+    await post(direct, approval, only);
+    await post(direct, idle, only);
+    expect(await unheard(direct)).toEqual(['Claude Code is waiting for you in site.']);
+
+    // The same for a form that was answered at the keyboard; another session's notice is left alone.
+    const form = makeDeps();
+    await post(form, { ...event, hook_event_name: 'Notification', notification_type: 'elicitation_dialog', message: 'Pick a region.' }, only);
+    await post(form, { ...approval, session_id: 's-other' }, only);
+    await post(form, { ...event, hook_event_name: 'Stop' }, only);
+    expect(await unheard(form)).toEqual(['Claude Code needs your approval in site. Claude needs your permission to use Bash']);
+  });
+
+  it('keep the "finished" summary when a background session also reports that it ended', async () => {
+    const ended = { ...event, hook_event_name: 'Notification', notification_type: 'agent_completed', message: 'Background session "docs" finished' };
+    const texts = async (deps: ReturnType<typeof makeDeps>) => (await deps.store.listMessages({ undeliveredOnly: true })).map((m) => m.text);
+
+    const deps = makeDeps();
+    await post(deps, { ...event, hook_event_name: 'Stop', last_assistant_message: 'The docs are rebuilt.' });
+    await post(deps, ended);
+    expect(await texts(deps)).toEqual(['Claude Code finished in site. The docs are rebuilt.']);
+
+    // With "finished" not announced, the ending is the news, and it takes nothing else's place.
+    const only = makeDeps();
+    await post(only, { ...event, hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' }, '?events=notification');
+    await post(only, ended, '?events=notification');
+    expect(await texts(only)).toEqual([
+      'Claude Code needs your approval in site. Claude needs your permission to use Bash',
+      'A Claude Code background session ended in site. Background session "docs" finished',
+    ]);
+    expect((await only.store.listMessages()).map((m) => m.tag)).toEqual(['hook:s-9', 'hook:s-9:ended']);
+  });
+
+  it('still announce a "finished" event that carries a very long final answer, and say so when one is too large to read', async () => {
+    const deps = makeDeps();
+    // Claude Code sends the whole last answer; only its first sentences are spoken.
+    const report = `The report is ready. ${'It has many paragraphs of detail. '.repeat(6000)}`;
+    expect(new TextEncoder().encode(report).length).toBeGreaterThan(190_000);
+    await post(deps, { ...event, hook_event_name: 'Stop', last_assistant_message: report });
+    const [notice] = await deps.store.listMessages();
+    expect(notice!.text).toMatch(/^Claude Code finished in site\. The report is ready\. It has many paragraphs of detail\./);
+    expect(notice!.text.length).toBeLessThan(300);
+
+    const res = await post(deps, { ...event, session_id: 's-huge', hook_event_name: 'Stop', last_assistant_message: 'x'.repeat(1_100_000) });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({});
+    await deps.settle();
+    expect(await deps.store.listMessages()).toHaveLength(1);
+    expect((await deps.store.getMeta()).lastError).toMatchObject({ where: 'hook', message: 'A Claude Code hook event was larger than 1 MB, so no notice was made for it.' });
   });
 
   it('take the list of events from a header as well, separated by commas or spaces', async () => {

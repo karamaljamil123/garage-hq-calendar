@@ -56,7 +56,7 @@ export class BridgeDO extends DurableObject<Env> implements BridgeStoreApi {
   addNote(text: string): Promise<InboxNote> {
     return this.store.addNote(text);
   }
-  takeNotes(opts?: { includeRead?: boolean; peek?: boolean; limit?: number; reader?: string }): Promise<InboxNote[]> {
+  takeNotes(opts?: { includeRead?: boolean; peek?: boolean; limit?: number; reader?: string; leave?: string[] }): Promise<InboxNote[]> {
     return this.store.takeNotes(opts);
   }
   countUnreadNotes(): Promise<number> {

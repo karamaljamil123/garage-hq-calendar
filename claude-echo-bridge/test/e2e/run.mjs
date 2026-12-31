@@ -59,6 +59,8 @@ const vars = {
   ANTHROPIC_API_KEY: 'sk-ant-e2e-not-a-real-key',
   ANTHROPIC_BASE_URL: claude.url,
   ALEXA_CERT_URL_PREFIX: CERT_PREFIX,
+  // The owner renamed the skill: every hint the bridge gives has to use the new name.
+  SKILL_NAME: 'Garage Helper',
 };
 const wrangler = spawn(
   'npx',
@@ -260,6 +262,8 @@ try {
         assert.match(client.getInstructions() ?? '', /Amazon Echo/);
         const said = await client.callTool({ name: 'echo_say', arguments: { text: `The ${mode} build finished and all tests pass.` } });
         assert.match(toolText(said), /Message m\d+ from "Claude Code"\. Queued\./);
+        assert.match(toolText(said), /says "Alexa, open Garage Helper"/);
+        assert.match(client.getInstructions() ?? '', /"Alexa, open Garage Helper"/);
       });
     });
   }
@@ -313,11 +317,21 @@ try {
     assert.match(noted.speech, /Noted\. Your Claudes will see it\./);
     const viaChat = await alexa(say('tell claude code to bump the version number'));
     assert.match(viaChat.speech, /Noted/);
+    const forCowork = await alexa(say('leave a note for cowork'));
+    assert.equal(forCowork.speech, 'What should the note say?');
+    const body = await alexa(say('draft the supplier email', { attributes: forCowork.json.sessionAttributes }));
+    assert.match(body.speech, /Noted/);
     await withMcp('auto', async (client) => {
       const inbox = toolText(await client.callTool({ name: 'echo_inbox', arguments: {} }));
       assert.match(inbox, /Remind claude code to update the changelog/);
-      assert.match(inbox, /For Claude Code: bump the version number/i);
+      assert.match(inbox, /\(new\): For Claude Code: Bump the version number/);
+      assert.match(inbox, /\(new, kept for Cowork\): For Cowork: Draft the supplier email/);
       assert.match(inbox, /Those 2 new notes are now marked collected/);
+      // Claude Code has nothing new, and the note for Cowork is still there for Cowork.
+      assert.doesNotMatch(toolText(await client.callTool({ name: 'echo_inbox', arguments: {} })), /\(new\)/);
+      const cowork = toolText(await client.callTool({ name: 'echo_inbox', arguments: { from: 'Cowork' } }));
+      assert.match(cowork, /\(new\): For Cowork: Draft the supplier email\nThat new note is now marked collected\.$/);
+      assert.equal(toolText(await client.callTool({ name: 'echo_inbox', arguments: { from: 'Cowork' } })), 'No new voice notes.');
       assert.equal(toolText(await client.callTool({ name: 'echo_inbox', arguments: {} })), 'No new voice notes.');
     });
   });
@@ -457,7 +471,7 @@ try {
     assert.equal(message.message.text, 'The backup finished.');
     assert.equal((await fetch(`${BASE}/api/say`, { method: 'POST', headers: authed, body: '{}' })).status, 400);
     const inbox = await (await fetch(`${BASE}/api/inbox?all=1`, { headers: authed })).json();
-    assert.equal(inbox.notes.length, 2);
+    assert.equal(inbox.notes.length, 3);
 
     const page = await fetch(`${BASE}/app/${TOKEN}`);
     const html = await page.text();
@@ -473,6 +487,7 @@ try {
 
   await step('state survives across requests: counters and history are all there', async () => {
     const status = await (await fetch(`${BASE}/api/status`, { headers: authed })).json();
+    assert.equal(status.skillName, 'Garage Helper');
     assert.ok(status.alexaRequests >= 12, `alexaRequests=${status.alexaRequests}`);
     assert.ok(status.mcpCalls >= 8, `mcpCalls=${status.mcpCalls}`);
     assert.equal(status.waitingMessages, 1);
@@ -487,6 +502,7 @@ try {
     assert.equal(res.status, 200);
     const closed = await alexa(launch());
     assert.match(closed.speech, /^This skill is not paired with your Claude bridge yet\./);
+    assert.match(await (await fetch(`${BASE}/app/${TOKEN}`)).text(), /“Alexa, open Garage Helper”/);
     const first = await pairingCodeOnDashboard();
     assert.match(first, /^[1-9]{6}$/);
     assert.equal((await fetch(`${BASE}/api/pairing-code`, { method: 'POST', headers: authed })).status, 200);

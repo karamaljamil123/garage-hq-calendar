@@ -50,6 +50,22 @@ export async function readBodyCapped(request: Request, maxBytes: number): Promis
   return out + decoder.decode();
 }
 
+/**
+ * What the user calls the skill out loud ("Alexa, open ..."). SKILL_NAME has to match the invocation
+ * name in the skill's voice model; it only changes what the bridge says and tells the Claudes.
+ */
+export function skillName(env: { SKILL_NAME?: string }): string {
+  const name = (env.SKILL_NAME ?? '')
+    .replace(/[^\p{L}\p{N}' .-]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 50);
+  return name || 'Claude Bridge';
+}
+
+/** Recorded as the last Alexa request when an unpaired skill is told to say the pairing code. */
+export const ASKED_FOR_CODE = 'Asked for the pairing code';
+
 export function bearerToken(request: Request): string | null {
   const header = request.headers.get('authorization') ?? '';
   const match = /^Bearer\s+(.+)$/i.exec(header.trim());
