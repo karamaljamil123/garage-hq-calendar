@@ -1,3 +1,4 @@
+import { toSpeakable } from '../alexa/speech';
 import type { BridgeMeta, Env, Notifier, NotifyResult, OutboxMessage } from '../types';
 import { errorMessage } from '../util';
 
@@ -17,16 +18,34 @@ interface Adapter {
 }
 
 const OPEN_HINT = 'To answer, say: Alexa, open Claude Bridge.';
+/** An add-on that does not answer in this time is treated as failed; the message stays queued. */
+const PUSH_TIMEOUT_MS = 5000;
+const MAX_ANNOUNCEMENT_CHARS = 2000;
+
+/**
+ * Text as a speaker should say it, with nothing a speech service could take for markup: tags are
+ * dropped, and the characters that markup is made of are spelled out.
+ */
+function forSpeaker(text: string): string {
+  return toSpeakable(String(text ?? '').replace(/<\/?[a-z][^<>]*>/gi, ' '))
+    .replace(/&/g, ' and ')
+    .replace(/</g, ' less than ')
+    .replace(/>/g, ' greater than ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 /** What a speaker announcement says for a message or question. */
 export function announcementFor(message: OutboxMessage): string {
-  const from = message.from || 'Claude';
-  if (message.kind === 'question') {
-    return message.text.length <= 240
-      ? `${from} has a question for you. ${message.text} ${OPEN_HINT}`
-      : `${from} has a question for you. ${OPEN_HINT}`;
-  }
-  return `Message from ${from}. ${message.text}`;
+  const from = forSpeaker(message.from) || 'Claude';
+  const text = forSpeaker(message.text);
+  const said =
+    message.kind === 'question'
+      ? text.length <= 240
+        ? `${from} has a question for you. ${text} ${OPEN_HINT}`
+        : `${from} has a question for you. ${OPEN_HINT}`
+      : `Message from ${from}. ${text}`;
+  return said.slice(0, MAX_ANNOUNCEMENT_CHARS);
 }
 
 /**
@@ -41,7 +60,8 @@ function voiceMonkey(token: string, device: string, deps: NotifyDeps): Adapter {
         const res = await deps.fetch('https://api-v3.voicemonkey.io/announce', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ token, device, speech: announcementFor(message).slice(0, 2000) }),
+          body: JSON.stringify({ token, device, speech: announcementFor(message) }),
+          signal: AbortSignal.timeout(PUSH_TIMEOUT_MS),
         });
         if (res.ok) return { via: 'voicemonkey', ok: true, effect: 'spoken' };
         const detail = (await res.text().catch(() => '')).slice(0, 200);
@@ -75,6 +95,7 @@ function proactiveEvents(clientId: string, clientSecret: string, deps: NotifyDep
         client_secret: clientSecret,
         scope: 'alexa::proactive_events',
       }).toString(),
+      signal: AbortSignal.timeout(PUSH_TIMEOUT_MS),
     });
     if (!res.ok) throw new Error(`Amazon sign-in for notifications failed with HTTP ${res.status}`);
     const body = (await res.json()) as { access_token?: string; expires_in?: number };
@@ -109,12 +130,13 @@ function proactiveEvents(clientId: string, clientSecret: string, deps: NotifyDep
               name: 'AMAZON.MessageAlert.Activated',
               payload: {
                 state: { status: 'UNREAD', freshness: 'NEW' },
-                messageGroup: { creator: { name: message.from || 'Claude' }, count: 1 },
+                messageGroup: { creator: { name: forSpeaker(message.from) || 'Claude' }, count: 1 },
               },
             },
             localizedAttributes: [{ locale: meta.locale || 'en-US' }],
             relevantAudience: { type: 'Unicast', payload: { user: meta.ownerUserId } },
           }),
+          signal: AbortSignal.timeout(PUSH_TIMEOUT_MS),
         });
         if (res.status === 202 || res.ok) return { via: 'proactive-events', ok: true, effect: 'ring' };
         if (res.status === 401 || res.status === 403) cached = undefined;

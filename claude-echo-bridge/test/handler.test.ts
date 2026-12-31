@@ -48,6 +48,13 @@ describe('opening the skill', () => {
     expect((await s.deps.store.getMeta()).ownerUserId).toBe('amzn1.ask.account.TESTUSER');
   });
 
+  it('keeps the Alexa user id current, since re-enabling the skill issues a new one', async () => {
+    const s = session();
+    await s.open();
+    await s.open({ userId: 'amzn1.ask.account.AFTER-REENABLE' });
+    expect((await s.deps.store.getMeta()).ownerUserId).toBe('amzn1.ask.account.AFTER-REENABLE');
+  });
+
   it('works as a mailbox when there is no Claude API key', async () => {
     const s = session({ brainAvailable: false });
     expect((await s.open()).speech).toMatch(/Claude Bridge is on\. There are no new messages\./);
@@ -80,6 +87,11 @@ describe('messages from Claude sessions', () => {
     expect((await s.open()).speech).toBe('Claude here. Go ahead.');
     expect((await s.say('read my messages')).speech).toBe('No new messages.');
     expect((await s.say('read my messages again')).speech).toMatch(/^Here are your last 3 messages again\./);
+    // Alexa may match "read them again" to its own intent instead of handing over the words.
+    const again = await s.intent('ReadAgainIntent');
+    expect(again.speech).toMatch(/^Here are your last 3 messages again\./);
+    expect(again.speech).toMatch(/That is everything\. What would you like to ask\?$/);
+    expect((await s.intent('ReadAgainIntent', {}, { newSession: true })).speech).not.toMatch(/By the way/);
   });
 
   it('reads a long backlog in parts and holds questions until the messages are done', async () => {
@@ -89,7 +101,8 @@ describe('messages from Claude sessions', () => {
     await s.deps.store.addMessage({ text: 'Ready to ship?', from: 'Claude Code', kind: 'question' });
     const first = await s.open();
     expect(first.speech).toMatch(/You have 4 new messages\./);
-    expect(first.speech).toMatch(/There (is 1 more|are \d more)\. Say read my messages to hear (it|them)\./);
+    expect(first.speech).toMatch(/There (is 1 more|are \d more)\. Say read my messages to hear (it|them)\.$/);
+    expect(first.speech).not.toMatch(/That is everything/);
     expect(first.speech).not.toMatch(/Ready to ship/);
     expect(first.attributes.awaiting).toBeUndefined();
     let last = first;
@@ -154,13 +167,24 @@ describe('questions from Claude sessions', () => {
     expect(repeated.speech).toBe('Claude Code has a question for you. Should I merge the pull request?');
     expect(repeated.attributes.awaiting).toEqual({ kind: 'answer', id: q.id });
     const help = await s.intent('AMAZON.HelpIntent');
-    expect(help.speech).toBe('Just say your answer for Claude Code, or say skip.');
+    expect(help.speech).toBe(
+      'Just say your answer for Claude Code, or say skip. If your answer is a word like stop, cancel or skip, say: my answer is, and then the word.',
+    );
+    expect((await s.say('help')).speech).toMatch(/^Just say your answer for Claude Code/);
     const unheard = await s.intent('AMAZON.FallbackIntent');
-    expect(unheard.speech).toBe("Sorry, I didn't catch that. Claude Code asked: Should I merge the pull request?");
+    expect(unheard.speech).toBe(
+      "Sorry, I didn't catch an answer. If you gave one, say it again starting with: my answer is. Claude Code asked: Should I merge the pull request?",
+    );
     expect(unheard.attributes.awaiting).toEqual({ kind: 'answer', id: q.id });
+    // A command with no words of its own cannot be passed on, and must not be acted on either.
+    const command = await s.intent('ReadMessagesIntent');
+    expect(command.speech).toMatch(/^Sorry, I didn't catch an answer\./);
+    expect(command.attributes.awaiting).toEqual({ kind: 'answer', id: q.id });
+    expect((await s.deps.store.getMessage(q.id))?.answer).toBeUndefined();
 
-    // "Stop" leaves the question waiting for next time.
+    // "Stop" leaves the question waiting for next time, and says so.
     const stopped = await s.intent('AMAZON.StopIntent');
+    expect(stopped.speech).toBe("Okay. I have not answered Claude Code's question.");
     expect(stopped.ended).toBe(true);
     expect((await s.deps.store.getMessage(q.id))?.deliveredAt).toBeUndefined();
     expect((await s.open()).attributes.awaiting).toEqual({ kind: 'answer', id: q.id });
@@ -171,6 +195,40 @@ describe('questions from Claude sessions', () => {
     expect(after?.deliveredAt).toBeDefined();
     expect(after?.answer).toBeUndefined();
     expect((await s.open()).speech).toBe('Claude here. Go ahead.');
+  });
+
+  it('ends on a spoken "cancel" without recording it, and says the question is still open', async () => {
+    for (const words of ['cancel', 'never mind', 'claude stop']) {
+      const { s, q } = await withQuestion();
+      await s.open();
+      const stopped = await s.say(words);
+      expect(stopped.speech).toBe("Okay. I have not answered Claude Code's question.");
+      expect(stopped.ended).toBe(true);
+      expect((await s.deps.store.getMessage(q.id))?.answer).toBeUndefined();
+    }
+  });
+
+  it('passes on "my answer is ..." word for word, even when the words are a command', async () => {
+    for (const [name, slots, expected] of [
+      ['AnswerIntent', { answer: 'cancel' }, 'Cancel'],
+      ['AnswerIntent', { answer: 'skip it' }, 'Skip it'],
+      ['ChatIntent', { query: 'my answer is stop' }, 'Stop'],
+      ['ChatIntent', { query: 'the answer is repeat that' }, 'Repeat that'],
+      // Commands whose words are known are answers too.
+      ['AMAZON.StartOverIntent', {}, 'Start over'],
+      ['SetModelIntent', { model: 'haiku' }, 'Use haiku'],
+      ['NoteForCodeIntent', { note: 'stop' }, 'Stop'],
+    ] as const) {
+      const { s, q } = await withQuestion();
+      await s.open();
+      const answered = await s.intent(name, slots);
+      expect(answered.speech, name).toBe("Thanks. I'll pass that on to Claude Code. Anything else?");
+      expect(answered.ended, name).toBe(false);
+      expect((await s.deps.store.getMessage(q.id))?.answer, name).toBe(expected);
+    }
+    // With no question waiting, the same words are simply said to Claude.
+    const s = session();
+    expect((await s.intent('AnswerIntent', { answer: 'forty two' })).speech).toBe('You said: Forty two');
   });
 
   it('asks several questions one at a time', async () => {
@@ -208,8 +266,43 @@ describe('voice notes for Claude sessions', () => {
   it('lets "stop" abandon a note', async () => {
     const s = session();
     await s.say('take a note');
-    expect((await s.say('never mind')).ended).toBe(true);
+    const stopped = await s.say('never mind');
+    expect(stopped.speech).toBe('Okay, no note taken.');
+    expect(stopped.ended).toBe(true);
+    await s.say('take a note');
+    const no = await s.intent('AMAZON.NoIntent');
+    expect(no.speech).toBe('Okay, no note taken.');
+    expect(no.ended).toBe(false);
+    expect(no.attributes.awaiting).toBeUndefined();
     expect(await s.deps.store.countUnreadNotes()).toBe(0);
+  });
+
+  it('keeps the words of a note that happen to be a command', async () => {
+    const s = session();
+    // "Tell Claude Code to stop" is a message for Claude Code, not a request to leave.
+    const stop = await s.intent('NoteForCodeIntent', { note: 'stop' });
+    expect(stop.speech).toBe('Noted. Your Claudes will see it.');
+    expect(stop.ended).toBe(false);
+    expect((await s.intent('NoteIntent', { note: 'cancel the friday deploy' })).ended).toBe(false);
+    expect((await s.deps.store.takeNotes({ peek: true })).map((n) => n.text)).toEqual(['For Claude Code: Stop', 'Cancel the friday deploy']);
+  });
+
+  it('asks for the note when only politeness followed, and keeps the addressee of a note said in two parts', async () => {
+    const s = session();
+    const asked = await s.intent('NoteIntent', { note: 'please' });
+    expect(asked.speech).toBe('What should the note say?');
+    expect(asked.attributes.awaiting).toEqual({ kind: 'note' });
+    expect((await s.intent('NoteForCodeIntent', { note: 'rerun the tests' })).speech).toBe('Noted. Your Claudes will see it.');
+    await s.say('take a note please');
+    // Repeating the command with the content is still one note, not "Take a note buy milk".
+    await s.say('take a note buy milk');
+    await s.say('make a note');
+    await s.say('tell cowork to draft the summary');
+    expect((await s.deps.store.takeNotes({ peek: true })).map((n) => n.text)).toEqual([
+      'For Claude Code: Rerun the tests',
+      'Buy milk',
+      'For Cowork: Draft the summary',
+    ]);
   });
 });
 
@@ -273,6 +366,14 @@ describe('talking to Claude', () => {
     expect((await s.say('use the default model')).speech).toBe("Okay, I'll use Claude Sonnet 5.6 from now on.");
     await s.say('last one');
     expect(s.deps.brainCalls.map((c) => c.model)).toEqual(['claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-fable-5-2', 'claude-sonnet-5-6']);
+    // "Use the default" as Alexa resolves it: back to the configured model, not pinned to one.
+    await s.intent('SetModelIntent', { model: 'haiku' });
+    const slot = { name: 'model', value: 'the default', resolutions: { resolutionsPerAuthority: [{ status: { code: 'ER_SUCCESS_MATCH' }, values: [{ value: { name: 'default', id: 'default' } }] }] } };
+    const back = await s.send({ ...intent('SetModelIntent'), request: { ...intent('SetModelIntent').request, intent: { name: 'SetModelIntent', slots: { model: slot } } } });
+    expect(back.speech).toBe("Okay, I'll use Claude Sonnet 5.6 from now on.");
+    expect((await s.deps.store.latestConversation())?.model).toBeUndefined();
+    // Wanting something quick is a request to Claude, not a model switch.
+    expect((await s.say('i want the quick version')).speech).toBe('You said: I want the quick version');
     expect((await s.say('which model are you using')).speech).toMatch(/I'm using Claude Sonnet 5\.6\./);
   });
 
@@ -315,6 +416,10 @@ describe('talking to Claude', () => {
     expect((await s.deps.store.getMeta()).lastError).toMatchObject({ where: 'claude', message: '429 rate_limit_error' });
     const empty = session(brainSaying('   '));
     expect((await empty.say('hello')).speech).toBe('Sorry, I came up empty on that one. Try asking again.');
+    // An answer with nothing a speaker can say is empty too, and is not kept in the conversation.
+    const symbols = session(brainSaying('👍 ***'));
+    expect((await symbols.say('hello')).speech).toBe('Sorry, I came up empty on that one. Try asking again.');
+    expect((await symbols.deps.store.latestConversation())?.turns ?? []).toEqual([]);
     const broken = session({ brain: { reply: async () => Promise.reject(new Error('boom')) } });
     expect((await broken.say('hello')).speech).toBe('Sorry, something went wrong on the bridge. Please try again.');
     expect((await broken.deps.store.getMeta()).lastError).toMatchObject({ where: 'alexa-handler', message: 'boom' });
@@ -356,6 +461,31 @@ describe('answers that do not fit in one turn', () => {
     expect((await s.say('summarise war and peace')).speech).toBe("I'm still working on that. Say continue in a moment.");
     expect((await s.say('continue')).speech).toBe('Claude took too long to answer. Please try again.');
     expect((await s.deps.store.getMeta()).lastError?.where).toBe('claude');
+  });
+
+  it('says so when a late answer turns out to be empty', async () => {
+    const s = session({ brain: { reply: async () => ({ spoken: '', complete: false, rest: Promise.resolve({ fullText: '' }) }) } });
+    expect((await s.say('think hard about this')).speech).toBe("I'm still working on that. Say continue in a moment.");
+    expect((await s.say('continue')).speech).toBe('Sorry, I came up empty on that one. Try asking again.');
+    expect((await s.deps.store.latestConversation())?.pending).toBeUndefined();
+  });
+
+  it('gives up on an answer whose background work never reports back', async () => {
+    const never = new Promise<VoiceOutcome>(() => undefined);
+    let calls = 0;
+    const s = session({
+      brain: { reply: async (req) => (calls++ === 0 ? { spoken: 'It begins.', complete: false, rest: never } : complete(`You said: ${req.text}`)) },
+    });
+    await s.send(say('tell me a long story'), { settle: false });
+    expect((await s.send(intent('ContinueIntent'), { deadlineMs: 1000, settle: false })).speech).toBe('Still working on it. Say continue again in a moment.');
+    s.deps.tick(60_000);
+    const started = Date.now();
+    const lost = await s.send(intent('ContinueIntent'), { settle: false });
+    expect(lost.speech).toBe('Sorry, I lost the rest of that answer. Please ask again.');
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect((await s.deps.store.latestConversation())?.pending).toBeUndefined();
+    // The next "continue" is an ordinary request again instead of the same apology for ever.
+    expect((await s.send(say('continue'), { settle: false })).speech).toBe('You said: Continue');
   });
 
   it('splits a very long answer into parts', async () => {

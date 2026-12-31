@@ -9,6 +9,7 @@ import type {
   InboxNote,
   NewMessage,
   OutboxMessage,
+  PairingState,
 } from '../types';
 import { BridgeStore } from './bridge-store';
 import { serialized } from './serialized';
@@ -84,6 +85,15 @@ export class BridgeDO extends DurableObject<Env> implements BridgeStoreApi {
   }
   latestConversation(): Promise<Conversation | null> {
     return this.store.latestConversation();
+  }
+  pairingCode(): Promise<PairingState> {
+    return this.store.pairingCode();
+  }
+  tryPair(skillId: string, digits: string): Promise<'paired' | 'wrong' | 'locked'> {
+    return this.store.tryPair(skillId, digits);
+  }
+  unpair(): Promise<PairingState> {
+    return this.store.unpair();
   }
   getMeta(): Promise<BridgeMeta> {
     return this.store.getMeta();

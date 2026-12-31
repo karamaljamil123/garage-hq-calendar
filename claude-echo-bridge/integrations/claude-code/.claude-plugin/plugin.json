@@ -22,7 +22,7 @@
     "announce": {
       "type": "string",
       "title": "Announce on the Echo",
-      "description": "Which Claude Code events become a spoken notice: notification (needs your approval, or is waiting for you) and stop (finished). Separate them with a comma, or write none to turn notices off.",
+      "description": "Which Claude Code events become a spoken notice: notification (it needs your approval or your input) and stop (it finished a turn). Separate them with a comma or a space, or write none to turn notices off.",
       "default": "notification,stop"
     }
   }

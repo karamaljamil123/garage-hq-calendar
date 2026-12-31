@@ -39,6 +39,7 @@ a{color:var(--accent)}
 .copy{display:flex;gap:8px;align-items:center;margin:6px 0 12px}
 .copy code{flex:1;padding:7px 9px}
 #sent{min-height:1.4em;margin-top:8px}
+.code{font:600 2.1rem/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.14em;margin:8px 0 12px}
 `;
 
 const HEADERS = (nonce?: string): Record<string, string> => ({
@@ -88,6 +89,34 @@ ${
 
 const when = (at: number | undefined, now: number) => (at === undefined ? 'never' : ago(at, now));
 
+/** How the Echo's skill is tied to this bridge: the code to say while unpaired, the skill once paired. */
+function pairingCard(s: StatusSnapshot): string {
+  if (s.skillId) {
+    return `<div class="card"><h2>Alexa skill</h2><p>Paired with <code>${e(s.skillId)}</code> ${
+      s.skillIdSource === 'env' ? '(set by <code>ALEXA_SKILL_ID</code>).' : '(it said the pairing code).'
+    } Requests from any other skill are refused.</p>${
+      s.skillIdSource === 'paired' ? '<p><button class="quiet" type="button" data-action="unpair">Forget this skill</button></p>' : ''
+    }</div>`;
+  }
+  const lockedUntil = s.pairing?.lockedUntil;
+  if (lockedUntil !== undefined) {
+    const mins = Math.max(1, Math.round((lockedUntil - s.now) / 60_000));
+    return `<div class="card"><h2 class="bad">Pairing is paused</h2>
+<p>Too many wrong pairing codes were said, so none are accepted for about ${mins} more minute${mins === 1 ? '' : 's'}. If that was not you, someone else's Alexa skill is calling your bridge address. It was told nothing.</p>
+<p>To pair now, select New code, then say the new code to your Echo. To end the guessing for good, set <code>ALEXA_SKILL_ID</code> to your own skill's ID; the bridge then accepts that skill alone, without a code.</p>
+<p><button type="button" data-action="new-code">New code</button></p></div>`;
+  }
+  const code = s.pairing?.code ?? '';
+  return `<div class="card"><h2>Pair your Echo</h2>
+<p>Say <b>“Alexa, open Claude Bridge”</b>. It asks for a pairing code. Say these six digits, one at a time:</p>
+<p class="code" aria-label="${e(code.split('').join(' '))}">${e(code ? `${code.slice(0, 3)} ${code.slice(3)}` : '——')}</p>
+<p class="meta">${
+    s.lastAlexaAt !== undefined
+      ? `An Alexa skill last called this bridge ${e(ago(s.lastAlexaAt, s.now))} and was asked for the code.`
+      : 'No Alexa skill has called this bridge yet.'
+  } Until the code is said, your skill is a stranger to the bridge: it is told how to pair and nothing else. The code changes once it has been used. <button class="quiet" type="button" data-action="new-code">New code</button></p></div>`;
+}
+
 /** The parts of the dashboard that change, re-fetched by the page while it is in view. */
 export function dashboardLists(s: StatusSnapshot): string {
   const messages = [...s.recentMessages].reverse();
@@ -124,7 +153,7 @@ export function dashboardLists(s: StatusSnapshot): string {
   const pills = [
     s.skillId
       ? `<span class="pill"><b class="ok">Echo connected</b> · last heard ${e(when(s.lastAlexaAt, s.now))}</span>`
-      : '<span class="pill"><b class="warn">Echo not connected yet</b></span>',
+      : '<span class="pill"><b class="warn">Echo not paired yet</b></span>',
     s.claudeConfigured
       ? `<span class="pill"><b class="ok">Voice answers on</b> · ${e(modelLabel(s.model))}${s.webSearch ? ' · web search' : ''}</span>`
       : '<span class="pill"><b class="warn">Voice answers off</b> · no Claude API key</span>',
@@ -137,23 +166,21 @@ export function dashboardLists(s: StatusSnapshot): string {
     ? `<div class="card"><h2 class="bad">Last problem</h2><p>${e(s.lastError.message)}</p><p class="meta">${e(s.lastError.where)} · ${e(ago(s.lastError.at, s.now))}</p></div>`
     : '';
 
+  // The next setup step goes first; once paired, the skill's details move out of the way.
   return `<div class="pills">${pills}</div>
+${s.skillId ? '' : pairingCard(s)}
 ${problem}
 <div class="grid">
 <div class="card"><h2>Claude → Echo <span class="dim">(${s.waitingMessages} waiting)</span></h2><ul class="list">${messageItems}</ul></div>
 <div class="card"><h2>Echo → Claude <span class="dim">(${s.unreadNotes} not collected)</span></h2><ul class="list">${noteItems}</ul></div>
 </div>
-<div class="card"><h2>Voice conversation</h2><ul class="list">${turnItems}</ul></div>`;
+<div class="card"><h2>Voice conversation</h2><ul class="list">${turnItems}</ul></div>
+${s.skillId ? pairingCard(s) : ''}`;
 }
 
 /** GET /app/<token>  — the owner's dashboard. */
 export function dashboardPage(s: StatusSnapshot, origin: string, token: string, nonce: string): Response {
   const connector = `${origin}/mcp/${token}`;
-  const skill = s.skillId
-    ? `<p>Paired with Alexa skill <code>${e(s.skillId)}</code> ${s.skillIdSource === 'env' ? '(set by <code>ALEXA_SKILL_ID</code>)' : '(the first skill that called). Requests from any other skill are refused.'}</p>${
-        s.skillIdSource === 'paired' ? '<p><button class="quiet" id="unpair" type="button">Forget this skill</button></p>' : ''
-      }`
-    : '<p>No Alexa skill has called yet. The first one that does is paired automatically, and others are refused after that.</p>';
 
   const body = `<h1>Claude Echo Bridge</h1>
 <p class="dim">Your Claudes on one side, your Echo on the other. This page is private to whoever has the link.</p>
@@ -185,7 +212,7 @@ export function dashboardPage(s: StatusSnapshot, origin: string, token: string, 
 <h2>Connect your Echo</h2>
 <p>In the Alexa developer console, the skill's endpoint is:</p>
 <div class="copy"><code id="alexa">${e(origin)}/alexa</code><button class="quiet" type="button" data-copy="alexa">Copy</button></div>
-${skill}
+<p>Anyone can point an Alexa skill at an address, so the bridge trusts a skill only after it has said the pairing code from this page. Which skill is paired is shown above with the rest of the status.</p>
 </div>`;
 
   const script = `
@@ -221,11 +248,16 @@ document.querySelectorAll('[data-copy]').forEach((button) => button.addEventList
   catch (err) { button.textContent = 'Select and copy'; }
   setTimeout(() => { button.textContent = 'Copy'; }, 1600);
 }));
-const unpair = $('unpair');
-if (unpair) unpair.addEventListener('click', async () => {
-  if (!confirm('Forget the paired Alexa skill? The next skill that calls the bridge will be paired instead.')) return;
-  await fetch('/api/unpair', { method: 'POST', headers: auth });
-  location.reload();
+// The pairing buttons live in the part of the page that is redrawn, so listen on the page itself.
+document.addEventListener('click', async (event) => {
+  const button = event.target instanceof Element ? event.target.closest('[data-action]') : null;
+  if (!button) return;
+  const forget = button.dataset.action === 'unpair';
+  if (forget && !confirm('Forget the paired Alexa skill? Your Echo stops working with the bridge until you say a new pairing code to it.')) return;
+  button.disabled = true;
+  try { await fetch(forget ? '/api/unpair' : '/api/pairing-code', { method: 'POST', headers: auth }); }
+  catch (err) { /* the redraw below shows what is true now */ }
+  refresh();
 });
 `;
   return page('Claude Echo Bridge', body, nonce, script);

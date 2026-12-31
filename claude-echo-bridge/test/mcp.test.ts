@@ -137,7 +137,8 @@ describe('connector', () => {
     expect((await call('echo_cancel', { id: 'm3' })).text).toMatch(/^Nothing to withdraw/);
 
     const status = (await call('echo_status')).text;
-    expect(status).toMatch(/Echo: not connected yet/);
+    expect(status).toMatch(/^Echo: not paired yet\. The user pairs it by saying "Alexa, open Claude Bridge" and then the six-digit code shown on their bridge dashboard\./);
+    expect(status).not.toContain((await deps.store.getMeta()).pairCode ?? 'no code yet');
     expect(status).toMatch(/Voice answers: on, using Claude Opus 5\.6\./);
     expect(status).toMatch(/Push: none\./);
     expect(status).toMatch(/Waiting to be read out: 0 \(of which questions: 0\)\. Voice notes not collected yet: 0\./);

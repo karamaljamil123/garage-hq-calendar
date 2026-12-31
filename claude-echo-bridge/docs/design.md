@@ -64,11 +64,14 @@ One Cloudflare Worker with one SQLite-backed Durable Object holds everything:
 
 - **Free speech in, not fixed phrases.** Alexa only passes on text that matches a sample phrase. The skill keeps the microphone open by asking Alexa to fill one free-text slot on every turn (`Dialog.ElicitSlot`), so after "open Claude Bridge" anything you say reaches Claude. For one-shot requests ("Alexa, ask Claude Bridge what …"), 46 opening words each get their own intent, because Alexa drops the opening phrase from a free-text slot and the bridge has to put it back.
 - **Alexa's eight seconds.** Alexa gives a skill about eight seconds to answer. The bridge streams Claude's reply and, shortly before the limit, speaks the sentences that are finished and says "say continue to hear the rest". The rest keeps generating in the background. If nothing is ready after about two seconds it first sends a short "one moment" through Alexa's progressive response channel.
-- **Only Amazon may call `/alexa`.** Every request is verified the way Amazon documents for self-hosted skills: certificate address, certificate chain, validity dates, signature over the raw body, and a 150-second timestamp window. The first skill that passes is remembered, and every other skill is refused from then on. `ALEXA_SKILL_ID` pins this explicitly.
+- **Only Amazon may call `/alexa`, and only the owner's skill is listened to.** Every request is verified the way Amazon documents for self-hosted skills: certificate address, certificate chain, validity dates, signature over the raw body, and a 150-second timestamp window. That proves a request comes from Alexa, not whose skill sent it: anyone can create a skill and point it at this address. So a skill is trusted only after someone has said the six-digit code shown on the token-protected dashboard. Until then it is told how to pair and nothing else: no messages, no notes, no Claude. After pairing, every other skill is refused. Ten wrong codes in an hour pause pairing for an hour and replace the code. `ALEXA_SKILL_ID` names the skill outright and needs no code.
 - **One secret for the Claude side.** `BRIDGE_TOKEN` protects the connector, the API and the dashboard. It can be sent as a bearer header, or as the last part of the address for clients that can only be given a URL. A wrong address looks like any other missing page.
 - **The Echo cannot be made to talk by a skill alone.** Amazon does not let a custom skill start speaking. So messages wait until the owner opens the skill, unless an optional add-on is configured: Voice Monkey (speaks at once) or Alexa notifications (rings and lights up).
 - **Written for the ear.** Everything headed for the speaker is cleaned first: markdown, code, links and symbols are removed, and long text is cut at a sentence end.
-- **Stale news is dropped.** Messages can carry an expiry. Claude Code notices keep only the latest state of each session and expire after twelve hours unheard.
+- **Stale news is dropped.** Messages can carry an expiry. Claude Code notices keep only the latest state of each session and expire after twelve hours unheard. The "waiting for you" notice that Claude Code sends a minute after it stops does not replace the "finished" notice it follows.
+- **A waiting question owns the next utterance.** While one of the Claudes has asked something, what is said next is the answer, even "read my messages". Only a spoken stop word ends the session, and then the question stays open and the Echo says so. "My answer is …" passes on any words exactly, including stop words.
+- **A failed push is not silent.** If Voice Monkey or Alexa notifications fail, the reason goes to the dashboard and the tool result tells Claude the message is only queued.
+- **No request logs.** The connector and dashboard addresses contain the token, so Cloudflare's logs for the Worker are switched off.
 - **Small, bounded storage.** The last 60 messages, 60 notes and 40 conversation turns are kept; older ones fall off.
 
 ### The voice model
@@ -82,6 +85,7 @@ Voice answers use the official Anthropic SDK with streaming. The default model i
 ## Limits
 
 - Messages are heard only when the owner opens the skill, unless a push add-on is set up.
-- A single spoken turn is capped at about eight seconds of waiting and roughly 6,000 characters of speech.
+- A single spoken turn is capped at about eight seconds of waiting and 6,000 characters of speech. An answer from Claude is spoken about 2,400 characters at a time, up to roughly two thousand words in all.
+- Cloudflare's free plan allows 10 milliseconds of processor time per request. The work per request is small, but it has not been measured on a real deployment.
 - Speech recognition is Alexa's: names and unusual words get misheard, and the bridge tells Claude to expect that.
 - Anyone in the room can talk to the Echo. Voice notes are therefore treated as possibly misheard and possibly not from the owner, and the connector tells Claude to confirm before acting on anything destructive.

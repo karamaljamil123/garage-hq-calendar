@@ -124,6 +124,13 @@ async function alexa(envelope, { signWith = pki, mutateBody } = {}) {
 }
 
 const authed = { authorization: `Bearer ${TOKEN}` };
+
+/** The pairing code as the owner would read it off the dashboard, or '' when none is shown. */
+async function pairingCodeOnDashboard() {
+  const html = await (await fetch(`${BASE}/app/${TOKEN}`)).text();
+  return (/<p class="code"[^>]*>(\d{3}) (\d{3})<\/p>/.exec(html) ?? []).slice(1).join('');
+}
+const OTHER_SKILL = 'amzn1.ask.skill.someone-elses-skill';
 const toolText = (result) => result.content.map((c) => c.text ?? '').join('\n');
 
 async function withMcp(mode, fn, url = `${BASE}/mcp/${TOKEN}?from=Claude%20Code`) {
@@ -182,17 +189,59 @@ try {
     const res = await fetch(`${BASE}/alexa`, { method: 'POST', headers: elsewhere.headers, body: elsewhere.body });
     assert.equal(res.status, 400);
     assert.equal((await fetch(`${BASE}/alexa`)).status, 405);
+    const huge = await fetch(`${BASE}/alexa`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'x'.repeat(300_000) });
+    assert.equal(huge.status, 413);
   });
 
-  await step('Alexa: a signed launch is answered, pairs the skill, and other skills are then refused', async () => {
+  await step('Alexa: a skill that has not said the pairing code learns nothing', async () => {
+    const queued = await fetch(`${BASE}/api/say`, { method: 'POST', headers: { ...authed, 'content-type': 'application/json' }, body: JSON.stringify({ text: 'The door code is 4821.', from: 'Private' }) });
+    const { id } = await queued.json();
+    for (const skillId of [TEST_SKILL_ID, OTHER_SKILL]) {
+      for (const envelope of [launch({ skillId }), say('read my messages', { skillId }), intent('ReadMessagesIntent', {}, { skillId }), say('what is the door code', { skillId })]) {
+        const res = await alexa(envelope);
+        assert.equal(res.status, 200, JSON.stringify(res.json));
+        assert.equal(res.speech, 'This skill is not paired with your Claude bridge yet. Open your bridge dashboard, then say the six digit pairing code it shows.');
+        assert.equal(res.json.response.shouldEndSession, false);
+      }
+    }
+    assert.equal(claude.calls.length, 0, 'Claude must not be called for an unpaired skill');
+    const message = await (await fetch(`${BASE}/api/messages/${id}`, { headers: authed })).json();
+    assert.equal(message.message.deliveredAt, undefined);
+    const status = await (await fetch(`${BASE}/api/status`, { headers: authed })).json();
+    assert.equal(status.skillId, undefined);
+    assert.deepEqual(status.pairing, {});
+    const code = await pairingCodeOnDashboard();
+    assert.match(code, /^[1-9]{6}$/);
+    assert.ok(!JSON.stringify(status).includes(code), 'the code is for the dashboard only');
+    // Withdraw the test message so the later steps start from an empty queue.
+    await withMcp('auto', async (client) => {
+      assert.match(toolText(await client.callTool({ name: 'echo_cancel', arguments: { id } })), /Withdrawn/);
+      assert.match(toolText(await client.callTool({ name: 'echo_status', arguments: {} })), /^Echo: not paired/);
+    });
+  });
+
+  await step('Alexa: saying the code from the dashboard pairs the skill, and other skills are then refused', async () => {
+    const code = await pairingCodeOnDashboard();
+    const wrong = code === '111111' ? '222222' : '111111';
+    assert.equal((await alexa(say('1 2 3'))).speech, 'I heard 3 digits, and the pairing code has six. Say them one at a time.');
+    assert.equal((await alexa(say(wrong, { skillId: OTHER_SKILL }))).speech, 'That code does not match. Check your bridge dashboard and say the six digits again.');
+    assert.equal(await pairingCodeOnDashboard(), code, 'a wrong guess does not change the code');
+
+    const paired = await alexa(say(code.split('').join(' ')));
+    assert.equal(paired.status, 200, JSON.stringify(paired.json));
+    assert.equal(paired.speech, 'Paired. This Echo is now connected to your Claude bridge. Ask me anything, or say read my messages.');
+    assert.equal(await pairingCodeOnDashboard(), '', 'a used code is no longer shown');
+
     const first = await alexa(launch());
     assert.equal(first.status, 200, JSON.stringify(first.json));
     assert.equal(first.speech, 'Claude here. Go ahead.');
     assert.equal(first.json.response.shouldEndSession, false);
     assert.equal(first.json.response.directives[0].type, 'Dialog.ElicitSlot');
 
-    const other = await alexa(launch({ skillId: 'amzn1.ask.skill.someone-elses-skill' }));
+    // The spent code does not let a second skill in.
+    const other = await alexa(say(code, { skillId: OTHER_SKILL }));
     assert.equal(other.status, 403);
+    assert.equal((await alexa(launch({ skillId: OTHER_SKILL }))).status, 403);
 
     const status = await (await fetch(`${BASE}/api/status`, { headers: authed })).json();
     assert.equal(status.skillId, TEST_SKILL_ID);
@@ -330,6 +379,9 @@ try {
     await hook({ ...shop, hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' });
     assert.deepEqual(await (await hook({ ...shop, hook_event_name: 'Stop', last_assistant_message: 'First draft is done.' })).json(), {});
     await hook({ ...shop, hook_event_name: 'Stop', last_assistant_message: 'I fixed the failing test in `cart.ts` and pushed the branch. Details: https://example.com/pr/1' });
+    // A minute after it stops, Claude Code reports that it is waiting: that must not replace what it finished.
+    await hook({ ...shop, hook_event_name: 'Notification', notification_type: 'idle_prompt', message: 'Claude is waiting for your input' });
+    await hook({ ...shop, hook_event_name: 'Notification', notification_type: 'auth_success', message: 'Signed in' });
     await hook({ session_id: 'zzz999', cwd: '/home/me/code/website', hook_event_name: 'Notification', notification_type: 'idle_prompt', message: 'Claude is waiting for your input' });
     await hook({ ...shop, hook_event_name: 'PreToolUse' });
     const header = await fetch(`${BASE}/hook`, { method: 'POST', headers: { ...authed, 'content-type': 'application/json' }, body: 'not json' });
@@ -366,8 +418,17 @@ try {
     assert.equal(refused.stdout.trim(), '', 'a refused hook must print nothing for Claude Code to misread');
     const silent = await run(hooks.Stop[0].hooks[0], { ...settings, announce: 'none' }, { ...event, session_id: 'plugin-2' });
     assert.equal(silent.code, 0);
+    const onlyNotices = await run(hooks.Stop[0].hooks[0], { ...settings, announce: 'notification' }, { ...event, session_id: 'plugin-3' });
+    assert.equal(onlyNotices.code, 0);
     const opened = await alexa(launch());
     assert.equal(opened.speech, 'Message from Claude Code, just now. Claude Code finished in plugin test. Done from the plugin. That is everything. What would you like to ask?');
+    // The setting may be typed with spaces instead of commas, and the same command serves both hooks.
+    const spaced = { ...settings, announce: 'notification stop' };
+    const asked = await run(hooks.Notification[0].hooks[0], spaced, { hook_event_name: 'Notification', notification_type: 'permission_prompt', session_id: 'plugin-4', cwd: '/home/me/code/plugin-test', message: 'Claude needs your permission to use Bash' });
+    assert.equal(asked.code, 0);
+    assert.equal(asked.stdout.trim(), '{}');
+    const again = await alexa(launch());
+    assert.equal(again.speech, 'Message from Claude Code, just now. Claude Code needs your approval in plugin test. Claude needs your permission to use Bash That is everything. What would you like to ask?');
 
     // The plugin's connector entry, filled in the way Claude Code would, reaches the same tools
     // (even when the address was typed with a slash at the end).
@@ -417,6 +478,25 @@ try {
     assert.equal(status.waitingMessages, 1);
     assert.equal(status.unreadNotes, 0);
     assert.ok(status.recentTurns.length >= 6);
+  });
+
+  await step('forgetting the skill closes the bridge to it until a new code is said', async () => {
+    assert.equal((await fetch(`${BASE}/api/pairing-code`, { method: 'POST', headers: authed })).status, 409);
+    assert.equal((await fetch(`${BASE}/api/unpair`, { method: 'POST' })).status, 401);
+    const res = await fetch(`${BASE}/api/unpair`, { method: 'POST', headers: authed });
+    assert.equal(res.status, 200);
+    const closed = await alexa(launch());
+    assert.match(closed.speech, /^This skill is not paired with your Claude bridge yet\./);
+    const first = await pairingCodeOnDashboard();
+    assert.match(first, /^[1-9]{6}$/);
+    assert.equal((await fetch(`${BASE}/api/pairing-code`, { method: 'POST', headers: authed })).status, 200);
+    const second = await pairingCodeOnDashboard();
+    assert.match(second, /^[1-9]{6}$/);
+    assert.notEqual(second, first);
+    assert.match((await alexa(say(first))).speech, /^That code does not match/);
+    assert.match((await alexa(say(second))).speech, /^Paired\./);
+    const live = await (await fetch(`${BASE}/app/${TOKEN}?part=live`)).text();
+    assert.match(live, /Echo connected/);
   });
 } catch (err) {
   results.push({ name: 'setup', ok: false });

@@ -7,31 +7,53 @@ export interface SayResult {
   delivery: string;
 }
 
-/**
- * Queue something for the Echo and fire any configured push add-ons.
- * Used by the MCP tools, the REST API and the Claude Code hook endpoint.
- */
-export async function sayOnEcho(deps: Deps, input: NewMessage): Promise<SayResult> {
-  const message = await deps.store.addMessage(input);
-  let notifications: NotifyResult[] = [];
-  if (deps.notifier.methods.length) {
-    const meta = await deps.store.getMeta();
-    notifications = await deps.notifier.notify(message, meta);
+const OPEN = 'the user says "Alexa, open Claude Bridge"';
+
+/** Fires the configured push add-ons for a queued message and records the ones that fail. */
+async function push(deps: Deps, message: OutboxMessage): Promise<NotifyResult[]> {
+  if (!deps.notifier.methods.length) return [];
+  const meta = await deps.store.getMeta();
+  const notifications = await deps.notifier.notify(message, meta);
+  const failed = notifications.filter((n) => !n.ok);
+  if (failed.length) {
+    await deps.store.recordError('push', failed.map((n) => `${n.via}: ${n.detail || 'failed'}`).join('; '));
   }
-  const spoken = notifications.some((n) => n.ok && n.effect === 'spoken');
-  const ring = notifications.some((n) => n.ok && n.effect === 'ring');
   // A plain message that was already spoken aloud does not need to be read again.
   // Questions stay queued so the answer can be collected by voice.
-  if (spoken && message.kind === 'message') {
+  if (message.kind === 'message' && notifications.some((n) => n.ok && n.effect === 'spoken')) {
     await deps.store.markDelivered([message.id]);
     message.deliveredAt = deps.now();
   }
-  const delivery = spoken
-    ? message.kind === 'question'
+  return notifications;
+}
+
+function describeDelivery(deps: Deps, message: OutboxMessage, notifications: NotifyResult[]): string {
+  if (notifications.some((n) => n.ok && n.effect === 'spoken')) {
+    return message.kind === 'question'
       ? 'Spoken aloud on the Echo now. The user answers by saying "Alexa, open Claude Bridge".'
-      : 'Spoken aloud on the Echo now.'
-    : ring
-      ? 'Queued, and the Echo notification light is on. It is read out when the user says "Alexa, open Claude Bridge".'
-      : 'Queued. It is read out the next time the user says "Alexa, open Claude Bridge" (no push add-on is configured, so the Echo stays silent until then).';
-  return { message, notifications, delivery };
+      : 'Spoken aloud on the Echo now.';
+  }
+  if (notifications.some((n) => n.ok && n.effect === 'ring')) {
+    return `Queued, and the Echo notification light is on. It is read out when ${OPEN}.`;
+  }
+  if (!deps.notifier.methods.length) {
+    return `Queued. It is read out the next time ${OPEN} (no push add-on is configured, so the Echo stays silent until then).`;
+  }
+  const failed = notifications.filter((n) => !n.ok).map((n) => n.via);
+  return `Queued, but the push add-on (${failed.join(', ') || deps.notifier.methods.join(', ')}) failed, so the Echo stays silent until ${OPEN}. The bridge dashboard shows the reason.`;
+}
+
+/**
+ * Queue something for the Echo and fire any configured push add-ons.
+ * Used by the MCP tools, the REST API and the Claude Code hook endpoint.
+ * With `pushInBackground` the call returns as soon as the message is queued.
+ */
+export async function sayOnEcho(deps: Deps, input: NewMessage, options: { pushInBackground?: boolean } = {}): Promise<SayResult> {
+  const message = await deps.store.addMessage(input);
+  if (options.pushInBackground) {
+    if (deps.notifier.methods.length) deps.waitUntil(push(deps, message));
+    return { message, notifications: [], delivery: 'Queued.' };
+  }
+  const notifications = await push(deps, message);
+  return { message, notifications, delivery: describeDelivery(deps, message, notifications) };
 }

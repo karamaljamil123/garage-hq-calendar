@@ -1,4 +1,4 @@
-import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
+import { createMcpHandler, McpServer, preloadSchemas } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
 import { sayOnEcho } from '../bridge';
 import type { Deps, OutboxMessage } from '../types';
@@ -9,6 +9,10 @@ import { buildStatus, describeStatus } from '../web/status';
  * The connector: a remote MCP server that any Claude (the Claude apps, Claude Code, Cowork) can add.
  * It is stateless: every HTTP request builds a fresh server over the same stored state.
  */
+
+// Build the protocol's schemas while the isolate starts, not during the first request of each
+// fresh isolate, where the time would count against the request's CPU limit.
+preloadSchemas();
 
 export const SERVER_INFO = { name: 'claude-echo-bridge', title: 'Echo Bridge', version: '1.0.0' };
 

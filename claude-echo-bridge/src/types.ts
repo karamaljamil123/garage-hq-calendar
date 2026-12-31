@@ -15,7 +15,7 @@ export interface Env {
   BRIDGE_TOKEN?: string;
   /** Secret. Claude API key. Optional: without it the Echo still relays messages and notes. */
   ANTHROPIC_API_KEY?: string;
-  /** Optional. Alexa skill id (amzn1.ask.skill....). When unset the first verified skill to call is paired. */
+  /** Optional. Alexa skill id (amzn1.ask.skill....). When unset, a skill is paired by saying the dashboard's pairing code. */
   ALEXA_SKILL_ID?: string;
 
   /** Optional. Default Claude model id for voice replies. */
@@ -124,10 +124,23 @@ export interface ConversationPatch {
   lastSpeech?: string | null;
 }
 
+export interface PairingState {
+  code: string;
+  /** Set while attempts are paused after too many wrong codes. */
+  lockedUntil?: number;
+}
+
 export interface BridgeMeta {
   seq: number;
-  /** Alexa skill id this bridge is paired with (from env, or trusted on first use). */
+  /** Alexa skill id this bridge is paired with (by pairing code; ALEXA_SKILL_ID overrides it). */
   skillId?: string;
+  /** While no skill is paired: the six digits the owner reads from the dashboard and says to the Echo. */
+  pairCode?: string;
+  /** Wrong pairing codes heard since `pairFailsSince`. */
+  pairFails?: number;
+  pairFailsSince?: number;
+  /** After too many wrong codes, no attempt is accepted until this time. */
+  pairLockedUntil?: number;
   /** Alexa user id of the person who uses the skill (needed for push notifications). */
   ownerUserId?: string;
   /** Regional Alexa API endpoint seen on the last request. */
@@ -193,6 +206,14 @@ export interface BridgeStoreApi {
   finishPending(userKey: string, turnId: string, fullText: string, remaining: string, error?: string): Promise<void>;
   /** Most recent conversation across users (for the connector's transcript tool). */
   latestConversation(): Promise<Conversation | null>;
+
+  // Pairing with the Alexa skill
+  /** The code to show the owner while no skill is paired (created on first use), and any pause in force. */
+  pairingCode(): Promise<PairingState>;
+  /** One spoken six-digit attempt from a verified skill. Pairs that skill when the code matches. */
+  tryPair(skillId: string, digits: string): Promise<'paired' | 'wrong' | 'locked'>;
+  /** Forgets the paired skill, lifts any pause and issues a fresh code. */
+  unpair(): Promise<PairingState>;
 
   // Meta
   getMeta(): Promise<BridgeMeta>;
@@ -282,6 +303,8 @@ export interface StatusSnapshot {
   /** Paired Alexa skill id, if any, and where it came from. */
   skillId?: string;
   skillIdSource?: 'env' | 'paired';
+  /** Present while no skill is paired. `code` (the digits to say to the Echo) only for the dashboard. */
+  pairing?: { code?: string; lockedUntil?: number };
   /** Signature verification is on unless ALEXA_VERIFY=off (development only). */
   alexaVerification: boolean;
   /** Configured push add-ons, e.g. ["voicemonkey"]. */

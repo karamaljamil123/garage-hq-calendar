@@ -37,6 +37,8 @@ describe('voice brain', () => {
     expect(call.headers['anthropic-beta']).toContain('server-side-fallback-2026-07-01');
     expect(call.body.model).toBe('claude-opus-5-6');
     expect(call.body.stream).toBe(true);
+    // Thinking counts toward the limit, so it has to leave room for more than the spoken words.
+    expect(call.body.max_tokens).toBeGreaterThanOrEqual(4000);
     expect(call.body.fallbacks).toBe('default');
     expect(call.body.output_config).toEqual({ effort: 'low' });
     expect(call.body.thinking).toBeUndefined();
@@ -99,6 +101,25 @@ describe('voice brain', () => {
     expect(fetch.calls).toHaveLength(2);
     const resent = fetch.calls[1]!.body.messages;
     expect(resent[resent.length - 1].role).toBe('assistant');
+    expect(fetch.calls[1]!.body.container).toBeUndefined();
+  });
+
+  it('names the container a paused turn started on every later request', async () => {
+    const fetch = mockAnthropicFetch((_body: unknown, n: number) =>
+      n < 2 ? sseResponse([`Part ${n + 1}. `], { stopReason: 'pause_turn', container: 'container_abc123' }) : sseResponse(['Done.']),
+    );
+    const reply = await createBrain(env({ WEB_SEARCH: 'on' }), { fetch }).reply(request());
+    expect(reply.spoken).toBe('Part 1. Part 2. Done.');
+    expect(fetch.calls.map((c: { body: { container?: string } }) => c.body.container)).toEqual([undefined, 'container_abc123', 'container_abc123']);
+    // Nothing is added to the conversation but the model's own turns.
+    expect(fetch.calls[2]!.body.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant', 'assistant']);
+  });
+
+  it('stops resuming a turn that keeps pausing', async () => {
+    const fetch = mockAnthropicFetch(() => sseResponse(['Still looking. '], { stopReason: 'pause_turn' }));
+    const outcome = await (await createBrain(env({ WEB_SEARCH: 'on' }), { fetch }).reply(request())).rest;
+    expect(fetch.calls).toHaveLength(4);
+    expect(outcome.fullText).toBe('Still looking. Still looking. Still looking. Still looking. ');
   });
 
   it('reports a declined request without speaking partial text', async () => {
@@ -115,6 +136,16 @@ describe('voice brain', () => {
     const fetch = mockAnthropicFetch(() => sseResponse(['One whole sentence. And then half of'], { stopReason: 'max_tokens' }));
     const outcome = await (await createBrain(env(), { fetch }).reply(request())).rest;
     expect(outcome.fullText).toBe('One whole sentence.');
+  });
+
+  it('says so when the token limit was used up before any of the answer was written', async () => {
+    for (const pieces of [[], ['   ']]) {
+      const fetch = mockAnthropicFetch(() => sseResponse(pieces, { stopReason: 'max_tokens' }));
+      const outcome = await (await createBrain(env(), { fetch }).reply(request())).rest;
+      expect(outcome.fullText).toBe('');
+      expect(outcome.error?.speak).toBe('Sorry, that one took more thinking than I have room for. Try asking it more simply.');
+      expect(outcome.error?.detail).toMatch(/used all \d+ output tokens/);
+    }
   });
 
   it('turns API errors into something to say plus a detail for the dashboard', async () => {

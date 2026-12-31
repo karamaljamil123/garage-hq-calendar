@@ -34,4 +34,4 @@ A note is what someone said to that speaker, transcribed from speech. Expect mis
 
 - `echo_conversation`: what the user and the voice Claude last talked about on the Echo.
 - `echo_cancel`: withdraw a message or question that has not been heard yet.
-- `echo_status`: whether the Echo is connected and what is waiting.
+- `echo_status`: whether the Echo is connected and what is waiting. If it says the Echo is not paired, the user pairs it by saying the six-digit code shown on their bridge dashboard; the code is not available to you.

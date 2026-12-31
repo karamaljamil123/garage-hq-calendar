@@ -8,7 +8,11 @@ type StreamParams = Parameters<Anthropic['beta']['messages']['stream']>[0];
 
 /** Alexa keeps a request alive for 8 s and a Worker may run ~30 s past its response; stop well inside that. */
 const HARD_LIMIT_MS = 26_000;
-const MAX_TOKENS = 2000;
+/**
+ * Room for the model's thinking as well as the answer: thinking counts toward this limit, and a
+ * limit sized for the spoken words alone can be used up before any of them are written.
+ */
+const MAX_TOKENS = 6000;
 /** A web search can pause a turn; resume it at most this many times. */
 const MAX_RESUMES = 3;
 
@@ -131,11 +135,21 @@ class ClaudeBrain implements VoiceBrain {
         if (message.stop_reason === 'pause_turn') {
           // A server tool is still running: send the turn back unchanged to let it finish.
           params.messages = [...params.messages, { role: 'assistant', content: message.content as Anthropic.Beta.BetaContentBlockParam[] }];
+          // The search tool may have started a container; later requests have to name it.
+          if (message.container?.id) params.container = message.container.id;
           continue;
         }
         if (message.stop_reason === 'max_tokens') {
           // Cut off mid-sentence: keep the sentences that are whole.
-          return { fullText: completeSentences(fullText).done || fullText };
+          const kept = completeSentences(fullText).done || fullText;
+          if (kept.trim()) return { fullText: kept };
+          return {
+            fullText: '',
+            error: {
+              speak: 'Sorry, that one took more thinking than I have room for. Try asking it more simply.',
+              detail: `Claude used all ${MAX_TOKENS} output tokens before writing any of the answer.`,
+            },
+          };
         }
         return { fullText };
       }

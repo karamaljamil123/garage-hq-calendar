@@ -4,7 +4,10 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
-  "observability": { "enabled": true },
+  // Cloudflare's logs record the address of each request, and the connector and dashboard
+  // addresses contain the bridge token. So logging is off; the dashboard's "Last problem" box
+  // is where the bridge reports what went wrong.
+  "observability": { "enabled": false },
   "durable_objects": {
     "bindings": [{ "name": "BRIDGE", "class_name": "BridgeDO" }]
   },

@@ -17,9 +17,11 @@
               "Content-Type: application/json",
               "--header",
               "Authorization: Bearer ${user_config.bridge_token}",
+              "--header",
+              "X-Bridge-Events: ${user_config.announce}",
               "--data-binary",
               "@-",
-              "${user_config.bridge_url}/hook?events=${user_config.announce}"
+              "${user_config.bridge_url}/hook"
             ],
             "async": true,
             "timeout": 15
@@ -36,20 +38,23 @@
             "args": [
               "--silent",
               "--fail",
+              "--connect-timeout",
+              "4",
               "--max-time",
-              "10",
+              "8",
               "--request",
               "POST",
               "--header",
               "Content-Type: application/json",
               "--header",
               "Authorization: Bearer ${user_config.bridge_token}",
+              "--header",
+              "X-Bridge-Events: ${user_config.announce}",
               "--data-binary",
               "@-",
-              "${user_config.bridge_url}/hook?events=${user_config.announce}"
+              "${user_config.bridge_url}/hook"
             ],
-            "async": true,
-            "timeout": 15
+            "timeout": 10
           }
         ]
       }

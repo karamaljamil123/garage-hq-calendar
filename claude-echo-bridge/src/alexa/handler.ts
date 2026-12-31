@@ -1,9 +1,9 @@
 import leadsFile from '../../alexa/leads.json';
 import { MODEL_ALIASES, modelLabel, resolveModel } from '../claude/models';
 import { contextTurns } from '../store/bridge-store';
-import type { BridgeMeta, Deps, OutboxMessage } from '../types';
+import type { BridgeMeta, Deps, OutboxMessage, PendingAnswer } from '../types';
 import { ago, errorMessage } from '../util';
-import { type Command, isHardStop, isSkip, modelChoice, normalize, parseCommand } from './commands';
+import { type Command, explicitAnswer, isEmptyNote, isHardStop, isSkip, modelChoice, normalize, parseCommand } from './commands';
 import { count, firstSentences, plain, ssml, takeChunk, toSpeakable } from './speech';
 
 // ---------------------------------------------------------------------------
@@ -70,7 +70,7 @@ interface SessionState {
   asked?: boolean;
 }
 
-interface Turn {
+export interface Turn {
   say: string[];
   reprompt?: string;
   end?: boolean;
@@ -97,6 +97,11 @@ const DEFAULT_HOLD_MS = 1800;
 const ANSWER_CHUNK = 2400;
 const MESSAGE_BUDGET = 4200;
 const QUESTION_TTL_MS = 24 * 60 * 60 * 1000;
+/** An answer still unfinished after this long has lost its background work; stop waiting for it. */
+const PENDING_LOST_MS = 45_000;
+/** Most of an answer that is kept for "continue" (about five spoken stretches). */
+const PENDING_CHARS = 12_000;
+const CAME_UP_EMPTY = 'Sorry, I came up empty on that one. Try asking again.';
 
 /** Makes Alexa treat the whole next utterance as free text for ChatIntent's `query` slot. */
 const LISTEN = {
@@ -111,6 +116,7 @@ const LISTEN = {
 
 const HELP =
   'Ask me anything and Claude will answer. Say read my messages to hear what your Claude sessions left for you. Say take a note, then your message, to leave something for them. Say new conversation to start fresh, or stop when you are done.';
+const ANSWER_HELP = 'If your answer is a word like stop, cancel or skip, say: my answer is, and then the word.';
 const HELP_NO_KEY =
   'Say read my messages to hear what your Claude sessions left for you, or say take a note, then your message, to leave something for them. Live answers need a Claude API key on the bridge.';
 
@@ -147,7 +153,8 @@ export async function handleAlexa(
       lastAlexaRequest: intentName ? `${request.type} ${intentName}` : request.type,
       ...(request.locale ? { locale: request.locale } : {}),
       ...(system?.apiEndpoint ? { apiEndpoint: system.apiEndpoint } : {}),
-      ...(meta.ownerUserId || userId === 'unknown' ? {} : { ownerUserId: userId }),
+      // Alexa issues a new user id when the skill is disabled and enabled again; keep the current one.
+      ...(userId !== 'unknown' && userId !== meta.ownerUserId ? { ownerUserId: userId } : {}),
     }),
   );
 
@@ -185,7 +192,7 @@ export async function handleAlexa(
   if (!turn.keepLastSpeech && turn.say.length) {
     deps.waitUntil(deps.store.patchConversation(ctx.userKey, { lastSpeech: plain(turn.say).slice(0, 6000) }));
   }
-  return render(turn);
+  return renderTurn(turn);
 }
 
 function readState(attributes: Record<string, unknown> | null | undefined): SessionState {
@@ -197,7 +204,8 @@ function readState(attributes: Record<string, unknown> | null | undefined): Sess
   return state;
 }
 
-function render(turn: Turn): AlexaResponse {
+/** Builds the Alexa response for a turn. Unless the turn ends the session, the microphone stays open. */
+export function renderTurn(turn: Turn): AlexaResponse {
   const response: AlexaResponse['response'] = { shouldEndSession: Boolean(turn.end) };
   if (turn.say.length) response.outputSpeech = { type: 'SSML', ssml: ssml(turn.say) };
   if (turn.card) {
@@ -271,7 +279,7 @@ async function tellWaiting(ctx: Ctx, again: boolean): Promise<Turn | null> {
   if (question) {
     return { ...askQuestion(question, say), card: cardFor(messages.filter((m) => spoken.includes(m.id)), question) };
   }
-  say.push(ctx.deps.brain.available ? 'That is everything. What would you like to ask?' : 'That is everything.');
+  if (left === 0) say.push(ctx.deps.brain.available ? 'That is everything. What would you like to ask?' : 'That is everything.');
   return { say, card: cardFor(messages.filter((m) => spoken.includes(m.id))) };
 }
 
@@ -313,10 +321,19 @@ function utterance(name: string, slots: Record<string, AlexaSlot>): string | nul
   const lead = LEADS.get(name);
   if (lead) return `${lead} ${slotText(slots.query)}`.trim();
   if (NOTE_INTENTS.has(name)) return slotText(slots.note) || null;
+  if (name === 'AnswerIntent') return slotText(slots.answer) || null;
   if (name === 'AMAZON.YesIntent') return 'yes';
   if (name === 'AMAZON.NoIntent') return 'no';
   if (name === 'ContinueIntent') return 'continue';
+  // Commands whose words are known, so they can still be taken as an answer or as a note.
+  if (name === 'AMAZON.StartOverIntent') return 'start over';
+  if (name === 'SetModelIntent') return slotText(slots.model) ? `use ${slotText(slots.model)}` : null;
   return null;
+}
+
+/** Intents that carry whatever the user said, as opposed to the words of a note or an answer. */
+function isFreeText(name: string): boolean {
+  return name === 'ChatIntent' || LEADS.has(name);
 }
 
 function interpret(name: string, slots: Record<string, AlexaSlot>): Heard {
@@ -328,12 +345,19 @@ function interpret(name: string, slots: Record<string, AlexaSlot>): Heard {
   if (lead) return parseCommand(`${lead} ${slotText(slots.query)}`);
   const noteFor = NOTE_INTENTS.get(name);
   if (noteFor !== undefined) {
-    const body = sentenceCase(slotText(slots.note));
-    return { type: 'note', text: body ? noteFor + body : '' };
+    const said = slotText(slots.note);
+    return { type: 'note', text: isEmptyNote(said) ? '' : noteFor + sentenceCase(said) };
   }
   switch (name) {
+    case 'AnswerIntent': {
+      // "My answer is ..." with no question waiting is simply something said to Claude.
+      const text = slotText(slots.answer);
+      return text ? { type: 'chat', text } : { type: 'unheard' };
+    }
     case 'ReadMessagesIntent':
       return { type: 'read', again: false };
+    case 'ReadAgainIntent':
+      return { type: 'read', again: true };
     case 'ContinueIntent':
       return { type: 'continue', text: 'Please continue.' };
     case 'NewChatIntent':
@@ -382,13 +406,20 @@ async function onIntent(ctx: Ctx): Promise<Turn> {
   const said = utterance(name, slots);
   const awaiting = ctx.state.awaiting;
 
-  if (HARD_STOP_INTENTS.has(name) || (said && isHardStop(said))) return { say: ['Okay.'], end: true };
+  // Only free speech can be a spoken "stop": the words of a note ("tell Claude Code to stop") or
+  // of "my answer is cancel" are content to pass on.
+  if (HARD_STOP_INTENTS.has(name) || (said && isFreeText(name) && isHardStop(said))) {
+    if (awaiting?.kind === 'answer') {
+      const question = await ctx.deps.store.getMessage(awaiting.id);
+      if (question && question.answeredAt === undefined) {
+        return { say: [`Okay. I have not answered ${toSpeakable(question.from) || 'Claude'}'s question.`], end: true };
+      }
+    }
+    return { say: [awaiting?.kind === 'note' ? 'Okay, no note taken.' : 'Okay.'], end: true };
+  }
 
   if (awaiting?.kind === 'answer') return onAnswer(ctx, awaiting.id, name, said);
-  if (awaiting?.kind === 'note' && said) {
-    await ctx.deps.store.addNote(sentenceCase(said));
-    return { say: ['Noted. Your Claudes will see it.'] };
-  }
+  if (awaiting?.kind === 'note' && said) return onNoteBody(ctx, name, said);
 
   let heard = interpret(name, slots);
   // After Claude asked something, "no" and friends are an answer for Claude, not a goodbye.
@@ -410,9 +441,7 @@ async function run(ctx: Ctx, heard: Heard): Promise<Turn> {
     case 'read':
       return (await tellWaiting(ctx, heard.again)) ?? { say: ['No new messages.'] };
     case 'note': {
-      if (!heard.text) {
-        return { say: ['What should the note say?'], reprompt: 'Go ahead with your note.', awaiting: { kind: 'note' } };
-      }
+      if (!heard.text) return askForNote();
       await deps.store.addNote(heard.text);
       return { say: ['Noted. Your Claudes will see it.'], card: { title: 'Note for Claude', text: heard.text } };
     }
@@ -437,12 +466,41 @@ async function run(ctx: Ctx, heard: Heard): Promise<Turn> {
   }
 }
 
+function askForNote(): Turn {
+  return { say: ['What should the note say?'], reprompt: 'Go ahead with your note.', awaiting: { kind: 'note' } };
+}
+
+/** The user was asked "What should the note say?" and this is what they said next. */
+async function onNoteBody(ctx: Ctx, name: string, said: string): Promise<Turn> {
+  let text = (NOTE_INTENTS.get(name) ?? '') + sentenceCase(said);
+  if (NOTE_INTENTS.has(name)) {
+    if (isEmptyNote(said)) return askForNote();
+  } else if (isFreeText(name) || name === 'AMAZON.NoIntent') {
+    const command = parseCommand(said);
+    if (command.type === 'stop') return { say: ['Okay, no note taken.'] };
+    // "Take a note buy milk" said twice over is still one note, "Buy milk".
+    if (command.type === 'note') {
+      if (!command.text) return askForNote();
+      text = command.text;
+    }
+  }
+  await ctx.deps.store.addNote(text);
+  return { say: ['Noted. Your Claudes will see it.'], card: { title: 'Note for Claude', text } };
+}
+
 /** The user is answering a question one of their Claudes asked. */
 async function onAnswer(ctx: Ctx, id: string, name: string, said: string | null): Promise<Turn> {
   const { store } = ctx.deps;
   const question = await store.getMessage(id);
   if (!question || question.answeredAt !== undefined) return run(ctx, interpret(name, ctx.envelope.request.intent?.slots ?? {}));
   const from = toSpeakable(question.from) || 'Claude';
+
+  // "My answer is ..." passes the words on exactly, even when they would otherwise be a command.
+  const exact = name === 'AnswerIntent' ? said : said && isFreeText(name) ? explicitAnswer(said) : null;
+  if (exact) {
+    await store.answerQuestion(id, sentenceCase(exact));
+    return nextAfterAnswer(ctx, [`Thanks. I'll pass that on to ${from}.`]);
+  }
 
   if (name === 'SkipIntent' || (said && isSkip(said))) {
     await store.markDelivered([id]);
@@ -451,12 +509,16 @@ async function onAnswer(ctx: Ctx, id: string, name: string, said: string | null)
   if (name === 'AMAZON.RepeatIntent' || (said && parseCommand(said).type === 'repeat')) {
     return { ...askQuestion(question), keepLastSpeech: true };
   }
-  if (name === 'AMAZON.HelpIntent') {
-    return { say: [`Just say your answer for ${from}, or say skip.`], awaiting: { kind: 'answer', id }, keepLastSpeech: true };
+  if (name === 'AMAZON.HelpIntent' || (said && isFreeText(name) && parseCommand(said).type === 'help')) {
+    return { say: [`Just say your answer for ${from}, or say skip. ${ANSWER_HELP}`], awaiting: { kind: 'answer', id }, keepLastSpeech: true };
   }
   if (!said) {
-    // An intent without words of its own (or nothing recognised): keep the question open.
-    return { say: ["Sorry, I didn't catch that.", `${from} asked: ${toSpeakable(question.text)}`], awaiting: { kind: 'answer', id } };
+    // A command with no words of its own, or nothing recognised: keep the question open.
+    return {
+      say: ["Sorry, I didn't catch an answer. If you gave one, say it again starting with: my answer is.", `${from} asked: ${toSpeakable(question.text)}`],
+      reprompt: `What should I tell ${from}? You can also say skip.`,
+      awaiting: { kind: 'answer', id },
+    };
   }
   await store.answerQuestion(id, sentenceCase(said));
   return nextAfterAnswer(ctx, [`Thanks. I'll pass that on to ${from}.`]);
@@ -491,7 +553,7 @@ async function status(ctx: Ctx): Promise<Turn> {
 /** On a one-shot request ("Alexa, ask Claude Bridge ..."), mention messages that are waiting. */
 async function withWaitingHint(ctx: Ctx, turn: Turn): Promise<Turn> {
   const name = ctx.envelope.request.intent?.name;
-  if (!ctx.envelope.session?.new || turn.end || turn.awaiting || name === 'ReadMessagesIntent') return turn;
+  if (!ctx.envelope.session?.new || turn.end || turn.awaiting || name === 'ReadMessagesIntent' || name === 'ReadAgainIntent') return turn;
   const waiting = await ctx.deps.store.listMessages({ undeliveredOnly: true });
   if (!waiting.length) return turn;
   const what = waiting.length === 1 ? 'a message' : `${waiting.length} messages`;
@@ -590,7 +652,10 @@ async function chat(ctx: Ctx, rawText: string): Promise<Turn> {
       reply.rest.then(async (outcome) => {
         const full = outcome.fullText;
         const restRaw = full.startsWith(spokenRaw) ? full.slice(spokenRaw.length) : full;
-        await deps.store.finishPending(userKey, turnId, full, toSpeakable(restRaw), outcome.error?.speak);
+        const rest = takeChunk(toSpeakable(restRaw), PENDING_CHARS).chunk;
+        // Nothing was said before the deadline and nothing came after it: say so instead of going quiet.
+        const nothing = !outcome.error && !toSpeakable(full) ? CAME_UP_EMPTY : undefined;
+        await deps.store.finishPending(userKey, turnId, full, rest, outcome.error?.speak ?? nothing);
         if (outcome.error) await deps.store.recordError('claude', outcome.error.detail);
       }),
     );
@@ -606,10 +671,12 @@ async function chat(ctx: Ctx, rawText: string): Promise<Turn> {
     return { say: [outcome.error.speak], keepLastSpeech: true };
   }
   const full = outcome.fullText.trim();
-  if (!full) return { say: ['Sorry, I came up empty on that one. Try asking again.'], keepLastSpeech: true };
-
   const speakable = toSpeakable(full);
-  const { chunk, rest } = takeChunk(speakable, ANSWER_CHUNK);
+  // Empty, or nothing a speaker can say (only symbols or emoji).
+  if (!speakable) return { say: [CAME_UP_EMPTY], keepLastSpeech: true };
+
+  const { chunk, rest: afterChunk } = takeChunk(speakable, ANSWER_CHUNK);
+  const rest = takeChunk(afterChunk, PENDING_CHARS).chunk;
   const [, answerTurn] = await deps.store.appendTurns(userKey, [
     { role: 'user', text },
     { role: 'assistant', text: full },
@@ -632,11 +699,17 @@ async function continueAnswer(ctx: Ctx, originalText: string): Promise<Turn> {
     if (deps.brain.available) return chat(ctx, originalText || 'Please continue.');
     return { say: ['There is nothing more to read.'], keepLastSpeech: true };
   }
-  while (pending && !pending.done && remaining(ctx) > 900) {
+  const lost = (p: PendingAnswer) => !p.done && deps.now() - p.startedAt > PENDING_LOST_MS;
+  while (pending && !pending.done && !lost(pending) && remaining(ctx) > 900) {
     await sleep(Math.min(400, Math.max(50, remaining(ctx) - 900)));
     pending = (await deps.store.getConversation(userKey)).pending;
   }
   if (!pending) return { say: ['That was everything.'], keepLastSpeech: true };
+  if (lost(pending)) {
+    // The background work never reported back (the platform stopped it); do not keep the user waiting.
+    await deps.store.patchConversation(userKey, { pending: null });
+    return { say: ['Sorry, I lost the rest of that answer. Please ask again.'], keepLastSpeech: true };
+  }
   if (!pending.done) {
     return { say: ['Still working on it. Say continue again in a moment.'], reprompt: 'Say continue to hear the answer.', keepLastSpeech: true };
   }

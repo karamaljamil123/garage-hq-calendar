@@ -7,6 +7,7 @@ import type {
   InboxNote,
   NewMessage,
   OutboxMessage,
+  PairingState,
 } from '../types';
 
 /** Minimal async key-value surface. Matches Durable Object storage and the in-memory test store. */
@@ -28,6 +29,21 @@ export const LIMITS = {
 
 /** How long a message that goes stale may wait: at least a minute, at most a week. */
 const TTL = { min: 60_000, max: 7 * 24 * 60 * 60 * 1000 } as const;
+
+/** Wrong pairing codes allowed per hour before attempts are paused for an hour. */
+export const PAIRING = { maxFails: 10, windowMs: 60 * 60 * 1000, lockMs: 60 * 60 * 1000 } as const;
+
+/** Six digits from 1 to 9. No zero: nothing to hear as "oh", and no leading zero for a transcript to drop. */
+function newPairCode(): string {
+  let code = '';
+  while (code.length < 6) {
+    for (const byte of crypto.getRandomValues(new Uint8Array(12))) {
+      // 252 is the largest multiple of 9 a byte can reach; anything above it would favour some digits.
+      if (byte < 252 && code.length < 6) code += String((byte % 9) + 1);
+    }
+  }
+  return code;
+}
 
 const KEY = { outbox: 'outbox', inbox: 'inbox', meta: 'meta', latestConv: 'latest-conv' } as const;
 const convKey = (userKey: string) => `conv:${userKey}`;
@@ -269,6 +285,67 @@ export class BridgeStore implements BridgeStoreApi {
   async latestConversation(): Promise<Conversation | null> {
     const userKey = await this.kv.get<string>(KEY.latestConv);
     return userKey ? this.getConversation(userKey) : null;
+  }
+
+  // ---- pairing with the Alexa skill ----------------------------------------------
+
+  private pairingOf(meta: BridgeMeta): PairingState {
+    const locked = meta.pairLockedUntil !== undefined && meta.pairLockedUntil > this.now();
+    return { code: meta.pairCode ?? '', ...(locked ? { lockedUntil: meta.pairLockedUntil } : {}) };
+  }
+
+  async pairingCode(): Promise<PairingState> {
+    const meta = await this.getMeta();
+    if (!meta.pairCode) {
+      meta.pairCode = newPairCode();
+      await this.kv.put(KEY.meta, meta);
+    }
+    return this.pairingOf(meta);
+  }
+
+  async tryPair(skillId: string, digits: string): Promise<'paired' | 'wrong' | 'locked'> {
+    const meta = await this.getMeta();
+    const now = this.now();
+    if (meta.skillId) return meta.skillId === skillId ? 'paired' : 'wrong';
+    if (meta.pairLockedUntil !== undefined && meta.pairLockedUntil > now) return 'locked';
+    meta.pairCode ||= newPairCode();
+    if (skillId && digits === meta.pairCode) {
+      meta.skillId = skillId;
+      delete meta.pairCode;
+      delete meta.pairFails;
+      delete meta.pairFailsSince;
+      delete meta.pairLockedUntil;
+      await this.kv.put(KEY.meta, meta);
+      return 'paired';
+    }
+    if (meta.pairFailsSince === undefined || now - meta.pairFailsSince > PAIRING.windowMs) {
+      meta.pairFailsSince = now;
+      meta.pairFails = 0;
+    }
+    meta.pairFails = (meta.pairFails ?? 0) + 1;
+    let result: 'wrong' | 'locked' = 'wrong';
+    if (meta.pairFails >= PAIRING.maxFails) {
+      // Guessing gets a fresh code to guess at, after a pause.
+      meta.pairLockedUntil = now + PAIRING.lockMs;
+      meta.pairCode = newPairCode();
+      delete meta.pairFails;
+      delete meta.pairFailsSince;
+      result = 'locked';
+    }
+    await this.kv.put(KEY.meta, meta);
+    return result;
+  }
+
+  async unpair(): Promise<PairingState> {
+    const meta = await this.getMeta();
+    delete meta.skillId;
+    delete meta.ownerUserId;
+    delete meta.pairFails;
+    delete meta.pairFailsSince;
+    delete meta.pairLockedUntil;
+    meta.pairCode = newPairCode();
+    await this.kv.put(KEY.meta, meta);
+    return this.pairingOf(meta);
   }
 
   // ---- meta ---------------------------------------------------------------------

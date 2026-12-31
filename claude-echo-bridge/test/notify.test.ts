@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { sayOnEcho } from '../src/bridge';
 import { apiHook, describeHookEvent } from '../src/web/api';
 import { tokenConfigured } from '../src/web/status';
 import { announcementFor, createNotifier } from '../src/notify';
@@ -11,9 +12,9 @@ const message = (extra: Partial<OutboxMessage> = {}): OutboxMessage => ({
 const meta = (extra: Partial<BridgeMeta> = {}): BridgeMeta => ({ seq: 1, alexaRequests: 0, mcpCalls: 0, ...extra });
 
 function recorder(respond: (url: string) => Response) {
-  const calls: Array<{ url: string; method?: string; headers: Record<string, string>; body: string }> = [];
+  const calls: Array<{ url: string; method?: string; headers: Record<string, string>; body: string; signal?: AbortSignal | null }> = [];
   const fetch = (async (url: string, init: RequestInit = {}) => {
-    calls.push({ url: String(url), method: init.method, headers: (init.headers ?? {}) as Record<string, string>, body: String(init.body ?? '') });
+    calls.push({ url: String(url), method: init.method, headers: (init.headers ?? {}) as Record<string, string>, body: String(init.body ?? ''), signal: init.signal });
     return respond(String(url));
   }) as unknown as typeof globalThis.fetch;
   return { calls, fetch };
@@ -36,6 +37,19 @@ describe('push add-ons', () => {
     );
   });
 
+  it('sends a speech service plain words only: no markup, links or markdown', () => {
+    const said = announcementFor(
+      message({
+        from: 'Claude <b>Code</b>',
+        text: 'Done & **dusted** <speak><audio src="https://evil.example/a.mp3"/></speak> see https://example.com/pr/1 ✅',
+      }),
+    );
+    expect(said).toBe('Message from Claude Code. Done and dusted see a link to example.com');
+    expect(announcementFor(message({ text: 'Retry if x < 5 & y > 3.' }))).toBe('Message from Claude Code. Retry if x less than 5 and y greater than 3.');
+    expect(announcementFor(message({ kind: 'question', text: 'Use <break time="10s"/> AT&T?' }))).not.toMatch(/[<>&]/);
+    expect(announcementFor(message({ text: 'word '.repeat(900) })).length).toBeLessThanOrEqual(2000);
+  });
+
   it('makes the speaker talk through Voice Monkey', async () => {
     const { calls, fetch } = recorder(() => Response.json({ success: true, data: 'OK' }));
     const notifier = createNotifier({ VOICEMONKEY_TOKEN: 'vm-token', VOICEMONKEY_DEVICE: 'office-dot' } as Env, { fetch, now: () => 0 });
@@ -43,7 +57,19 @@ describe('push add-ons', () => {
     expect(await notifier.notify(message(), meta())).toEqual([{ via: 'voicemonkey', ok: true, effect: 'spoken' }]);
     expect(calls[0]).toMatchObject({ url: 'https://api-v3.voicemonkey.io/announce', method: 'POST' });
     expect(JSON.parse(calls[0]!.body)).toEqual({ token: 'vm-token', device: 'office-dot', speech: 'Message from Claude Code. The build passed.' });
+    // A service that hangs must not hold the caller for ever.
+    expect(calls[0]!.signal).toBeInstanceOf(AbortSignal);
   });
+
+  it('gives up on an add-on that does not answer', async () => {
+    const hanging = ((_url: string, init: RequestInit = {}) =>
+      new Promise((_resolve, reject) => init.signal?.addEventListener('abort', () => reject(init.signal!.reason)))) as unknown as typeof fetch;
+    const notifier = createNotifier({ VOICEMONKEY_TOKEN: 't', VOICEMONKEY_DEVICE: 'd' } as Env, { fetch: hanging, now: () => 0 });
+    const started = Date.now();
+    const [result] = await notifier.notify(message(), meta());
+    expect(result).toMatchObject({ via: 'voicemonkey', ok: false });
+    expect(Date.now() - started).toBeLessThan(7000);
+  }, 10_000);
 
   it('reports Voice Monkey failures without throwing', async () => {
     const env = { VOICEMONKEY_TOKEN: 't', VOICEMONKEY_DEVICE: 'd' } as Env;
@@ -96,6 +122,34 @@ describe('push add-ons', () => {
   });
 });
 
+describe('sending something to the Echo', () => {
+  it('says how it will be delivered', async () => {
+    const queued = await sayOnEcho(makeDeps(), { text: 'Hello.' });
+    expect(queued.delivery).toMatch(/^Queued\. It is read out the next time the user says "Alexa, open Claude Bridge" \(no push add-on is configured/);
+
+    const spoken = makeDeps({ notifyMethods: ['voicemonkey'], notifyResults: [{ via: 'voicemonkey', ok: true, effect: 'spoken' }] });
+    const said = await sayOnEcho(spoken, { text: 'Hello.' });
+    expect(said.delivery).toBe('Spoken aloud on the Echo now.');
+    expect(said.message.deliveredAt).toBeDefined();
+    const asked = await sayOnEcho(spoken, { text: 'Ready?', kind: 'question' });
+    expect(asked.delivery).toBe('Spoken aloud on the Echo now. The user answers by saying "Alexa, open Claude Bridge".');
+    expect((await spoken.store.getMessage(asked.message.id))?.deliveredAt).toBeUndefined();
+
+    const ring = makeDeps({ notifyMethods: ['proactive-events'], notifyResults: [{ via: 'proactive-events', ok: true, effect: 'ring' }] });
+    expect((await sayOnEcho(ring, { text: 'Hello.' })).delivery).toMatch(/^Queued, and the Echo notification light is on\./);
+  });
+
+  it('records a push add-on that failed instead of saying none is set up', async () => {
+    const deps = makeDeps({ notifyMethods: ['voicemonkey'], notifyResults: [{ via: 'voicemonkey', ok: false, detail: 'HTTP 401 {"error":"INVALID_TOKEN"}' }] });
+    const result = await sayOnEcho(deps, { text: 'Hello.' });
+    expect(result.delivery).toBe(
+      'Queued, but the push add-on (voicemonkey) failed, so the Echo stays silent until the user says "Alexa, open Claude Bridge". The bridge dashboard shows the reason.',
+    );
+    expect(result.message.deliveredAt).toBeUndefined();
+    expect((await deps.store.getMeta()).lastError).toMatchObject({ where: 'push', message: 'voicemonkey: HTTP 401 {"error":"INVALID_TOKEN"}' });
+  });
+});
+
 describe('Claude Code hook notices', () => {
   const event = { session_id: 's-9', cwd: '/work/site' };
   const post = (deps: ReturnType<typeof makeDeps>, body: unknown, query = '') =>
@@ -107,6 +161,54 @@ describe('Claude Code hook notices', () => {
     expect((await deps.store.listMessages()).map((m) => [m.text, m.urgent])).toEqual([['Claude Code needs your approval in site. Claude needs your permission to use Bash', true]]);
     await post(deps, { ...event, hook_event_name: 'Stop', last_assistant_message: 'Deployed.' });
     expect((await deps.store.listMessages()).map((m) => [m.text, m.urgent])).toEqual([['Claude Code finished in site. Deployed.', false]]);
+  });
+
+  it('keep the "finished" notice when Claude Code reports a minute later that it is waiting', async () => {
+    const deps = makeDeps();
+    const idle = { ...event, hook_event_name: 'Notification', notification_type: 'idle_prompt', message: 'Claude is waiting for your input' };
+    await post(deps, { ...event, hook_event_name: 'Stop', last_assistant_message: 'All tests pass and the branch is pushed.' });
+    deps.tick(60_000);
+    await post(deps, idle);
+    expect((await deps.store.listMessages()).map((m) => m.text)).toEqual(['Claude Code finished in site. All tests pass and the branch is pushed.']);
+
+    // Once that notice has been heard, a second one a minute after it would only repeat it...
+    await deps.store.markDelivered((await deps.store.listMessages()).map((m) => m.id));
+    await post(deps, idle);
+    expect(await deps.store.listMessages({ undeliveredOnly: true })).toEqual([]);
+    // ...but in a session with nothing recent to say, "waiting for you" is the news.
+    deps.tick(10 * 60_000);
+    await post(deps, idle);
+    await post(deps, { ...idle, session_id: 's-quiet' });
+    expect((await deps.store.listMessages({ undeliveredOnly: true })).map((m) => m.text)).toEqual(['Claude Code is waiting for you in site.', 'Claude Code is waiting for you in site.']);
+  });
+
+  it('take the list of events from a header as well, separated by commas or spaces', async () => {
+    const deps = makeDeps();
+    const send = (events: string | null, body: unknown, query = '') =>
+      apiHook(
+        deps,
+        new Request(`https://b.test/hook${query}`, { method: 'POST', headers: events === null ? {} : { 'x-bridge-events': events }, body: JSON.stringify(body) }),
+        new URL(`https://b.test/hook${query}`),
+      );
+    const stop = (id: string) => ({ session_id: id, cwd: '/work/site', hook_event_name: 'Stop' });
+    await send('notification, stop', stop('a'));
+    await send('Notification Stop', stop('b'));
+    await send('', stop('c'));
+    await send('   ', stop('d'), '?events=');
+    await send('none', stop('e'));
+    await send('notification', stop('f'));
+    await send('stop', stop('g'), '?events=none');
+    expect((await deps.store.listMessages()).map((m) => m.tag)).toEqual(['hook:a', 'hook:b', 'hook:c', 'hook:d', 'hook:g']);
+  });
+
+  it('do not wait for a push add-on, and record one that fails', async () => {
+    const deps = makeDeps({ notifyMethods: ['voicemonkey'], notifyResults: [{ via: 'voicemonkey', ok: false, detail: 'offline' }] });
+    const res = await post(deps, { ...event, hook_event_name: 'Stop' });
+    expect(await res.json()).toEqual({});
+    expect(deps.background).toHaveLength(1);
+    await deps.settle();
+    expect(deps.notified).toHaveLength(1);
+    expect((await deps.store.getMeta()).lastError).toMatchObject({ where: 'push', message: 'voicemonkey: offline' });
   });
 
   it('are dropped when nobody hears them in time', async () => {
@@ -138,6 +240,15 @@ describe('Claude Code hook events', () => {
       urgent: false,
     });
     expect(describeHookEvent({ hook_event_name: 'SubagentStop' })?.text).toBe('A Claude Code helper finished.');
+    const notice = (notification_type?: string) => describeHookEvent({ ...base, hook_event_name: 'Notification', notification_type, message: 'Details here.' });
+    for (const kind of ['elicitation_dialog', 'elicitation_url_dialog', 'agent_needs_input', 'quota_auto_resume_stale', 'quota_auto_resume_disabled', undefined]) {
+      expect(notice(kind), String(kind)).toEqual({ text: 'Claude Code needs you in my shop api. Details here.', urgent: false });
+    }
+    expect(notice('agent_completed')).toEqual({ text: 'A Claude Code background session ended in my shop api. Details here.', urgent: false });
+    // Nothing to come back for: sign-in results, answered forms, a task that resumed, anything unknown.
+    for (const kind of ['auth_success', 'auth_storage_failure', 'elicitation_complete', 'elicitation_response', 'quota_auto_resume_fired', 'plugin_notification', 'something_new']) {
+      expect(notice(kind), kind).toBeNull();
+    }
     expect(describeHookEvent({ hook_event_name: 'Notification', notification_type: 'auth_success' })).toBeNull();
     expect(describeHookEvent({ hook_event_name: 'PreToolUse' })).toBeNull();
     expect(describeHookEvent({})).toBeNull();

@@ -28,8 +28,6 @@
         "question {query}",
         "hey claude {query}",
         "claude {query}",
-        "answer {query}",
-        "my answer is {query}",
         "say {query}"
       ]
     },
@@ -47,7 +45,6 @@
         "take a note that {note}",
         "make a note {note}",
         "make a note that {note}",
-        "note {note}",
         "note that {note}",
         "leave a note {note}",
         "leave a note that {note}",
@@ -61,7 +58,6 @@
         "tell my claudes to {note}",
         "remind claude {note}",
         "remind claude to {note}",
-        "remember {note}",
         "remember that {note}",
         "send a note {note}",
         "send a note saying {note}",
@@ -70,7 +66,9 @@
         "take a note saying {note}",
         "take a message {note}",
         "remind my claudes to {note}",
-        "note to self {note}"
+        "note to self {note}",
+        "remember to {note}",
+        "note to self that {note}"
       ]
     },
     {
@@ -119,6 +117,23 @@
       ]
     },
     {
+      "name": "AnswerIntent",
+      "_comment": "An answer to pass on word for word, for answers that would otherwise be taken as a command (\"my answer is stop\").",
+      "slots": [
+        {
+          "name": "answer",
+          "type": "AMAZON.SearchQuery"
+        }
+      ],
+      "samples": [
+        "my answer is {answer}",
+        "the answer is {answer}",
+        "my reply is {answer}",
+        "answer with {answer}",
+        "reply with {answer}"
+      ]
+    },
+    {
       "name": "ReadMessagesIntent",
       "samples": [
         "read my messages",
@@ -139,8 +154,20 @@
         "what's new",
         "anything new",
         "read them",
+        "check for messages",
+        "check for new messages"
+      ]
+    },
+    {
+      "name": "ReadAgainIntent",
+      "_comment": "Hear messages that were already read out once more.",
+      "samples": [
         "read them again",
-        "read my messages again"
+        "read my messages again",
+        "read the messages again",
+        "play my messages again",
+        "repeat my messages",
+        "read my last messages again"
       ]
     },
     {
@@ -276,9 +303,7 @@
             "smart",
             "the smartest",
             "best",
-            "the best one",
-            "default",
-            "the default"
+            "the best one"
           ]
         },
         {
@@ -313,6 +338,18 @@
             "most capable",
             "strongest",
             "the strongest one"
+          ]
+        },
+        {
+          "id": "default",
+          "value": "default",
+          "synonyms": [
+            "the default",
+            "the default one",
+            "normal",
+            "the normal one",
+            "usual",
+            "the usual one"
           ]
         }
       ]

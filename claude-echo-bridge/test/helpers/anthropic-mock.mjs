@@ -7,7 +7,7 @@ const frame = (event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n
 
 /**
  * @param {Array<string | { text: string, delayMs?: number }>} pieces  text deltas, optionally delayed
- * @param {{ stopReason?: string, model?: string, stopDetails?: object, content?: object[] }} [opts]
+ * @param {{ stopReason?: string, model?: string, stopDetails?: object, container?: string }} [opts]
  * @returns {Array<{ frame: string, delayMs: number }>}
  */
 export function sseScript(pieces, opts = {}) {
@@ -30,7 +30,12 @@ export function sseScript(pieces, opts = {}) {
   push({ type: 'content_block_stop', index: 0 });
   push({
     type: 'message_delta',
-    delta: { stop_reason: stopReason, stop_sequence: null, ...(opts.stopDetails ? { stop_details: opts.stopDetails } : {}) },
+    delta: {
+      stop_reason: stopReason,
+      stop_sequence: null,
+      ...(opts.stopDetails ? { stop_details: opts.stopDetails } : {}),
+      ...(opts.container ? { container: { id: opts.container, expires_at: '2099-01-01T00:00:00Z' } } : {}),
+    },
     usage: { output_tokens: 20 },
   });
   push({ type: 'message_stop' });

@@ -15,7 +15,11 @@ export function tokenConfigured(env: Env): boolean {
   return token.length >= MIN_TOKEN_CHARS && TOKEN_SHAPE.test(token);
 }
 
-export async function buildStatus(deps: Deps): Promise<StatusSnapshot> {
+/**
+ * `pairingCode` adds the code a skill has to say while none is paired. Only the owner's dashboard
+ * asks for it: the code is kept out of the JSON status and out of what the connector tells a Claude.
+ */
+export async function buildStatus(deps: Deps, options: { pairingCode?: boolean } = {}): Promise<StatusSnapshot> {
   const [meta, messages, notes, conversation] = await Promise.all([
     deps.store.getMeta(),
     deps.store.listMessages(),
@@ -44,6 +48,11 @@ export async function buildStatus(deps: Deps): Promise<StatusSnapshot> {
   if (skillId) {
     snapshot.skillId = skillId;
     snapshot.skillIdSource = envSkill ? 'env' : 'paired';
+  } else if (options.pairingCode) {
+    snapshot.pairing = await deps.store.pairingCode();
+  } else {
+    const paused = meta.pairLockedUntil !== undefined && meta.pairLockedUntil > snapshot.now;
+    snapshot.pairing = paused ? { lockedUntil: meta.pairLockedUntil! } : {};
   }
   if (meta.lastAlexaAt !== undefined) snapshot.lastAlexaAt = meta.lastAlexaAt;
   if (meta.lastAlexaRequest) snapshot.lastAlexaRequest = meta.lastAlexaRequest;
@@ -62,7 +71,9 @@ export function describeStatus(s: StatusSnapshot): string {
       ? s.lastAlexaAt !== undefined
         ? `Echo: connected. Last heard from the Echo ${ago(s.lastAlexaAt, s.now)}.`
         : 'Echo: a skill id is configured, but the Echo has not called the bridge yet.'
-      : 'Echo: not connected yet. The Alexa skill has not called the bridge.',
+      : s.lastAlexaAt === undefined && !s.pairing?.lockedUntil
+        ? 'Echo: not paired yet. The user pairs it by saying "Alexa, open Claude Bridge" and then the six-digit code shown on their bridge dashboard.'
+        : `Echo: not paired. ${s.pairing?.lockedUntil ? 'Pairing is paused after too many wrong codes; the bridge dashboard explains how to resume.' : 'The bridge dashboard shows the six-digit code to say to the Echo.'}`,
   );
   lines.push(
     s.claudeConfigured

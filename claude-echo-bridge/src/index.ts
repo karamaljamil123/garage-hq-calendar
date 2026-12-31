@@ -1,17 +1,18 @@
 import { type AlexaEnvelope, handleAlexa } from './alexa/handler';
+import { handlePairing } from './alexa/pairing';
 import { verifyAlexaRequest } from './alexa/verify';
 import { createBrain } from './claude/brain';
 import { handleMcp } from './mcp/server';
 import { createNotifier } from './notify';
 import type { BridgeStoreApi, Deps, Env } from './types';
-import { bearerToken, errorMessage, json, safeEqual, text } from './util';
-import { apiHook, apiInbox, apiMessage, apiSay, apiStatus, apiUnpair } from './web/api';
+import { bearerToken, errorMessage, json, readBodyCapped, safeEqual, text } from './util';
+import { apiHook, apiInbox, apiMessage, apiNewPairingCode, apiSay, apiStatus, apiUnpair } from './web/api';
 import { dashboardLists, dashboardPage, htmlFragment, landingPage } from './web/pages';
 import { buildStatus, TOKEN_RULE, tokenConfigured } from './web/status';
 
 export { BridgeDO } from './store/durable-object';
 
-const MAX_ALEXA_BODY_CHARS = 256 * 1024;
+const MAX_ALEXA_BODY_BYTES = 256 * 1024;
 
 /** Development switches are honoured only when the bridge runs on this machine, never once deployed. */
 function isLocal(hostname: string): boolean {
@@ -97,8 +98,8 @@ function noteRejection(deps: Deps, reason: string): void {
 
 async function alexaRoute(deps: Deps, request: Request, startedAt: number): Promise<Response> {
   if (request.method !== 'POST') return text('This address is for Alexa. It only accepts POST.', 405, { allow: 'POST' });
-  const body = await request.text();
-  if (body.length > MAX_ALEXA_BODY_CHARS) return json({ error: 'Request too large.' }, 413);
+  const body = await readBodyCapped(request, MAX_ALEXA_BODY_BYTES);
+  if (body === null) return json({ error: 'Request too large.' }, 413);
 
   if (deps.env.ALEXA_VERIFY !== 'off') {
     const check = await verifyAlexaRequest({
@@ -128,15 +129,17 @@ async function alexaRoute(deps: Deps, request: Request, startedAt: number): Prom
   if (!skillId) return json({ error: 'The request does not say which skill sent it.' }, 400);
   const meta = await deps.store.getMeta();
   const expected = deps.env.ALEXA_SKILL_ID?.trim() || meta.skillId;
-  if (expected) {
-    if (!safeEqual(skillId, expected)) {
-      noteRejection(deps, `Refused Alexa skill ${skillId.slice(0, 80)}: this bridge is paired with a different skill.`);
-      return json({ error: 'This bridge is paired with a different Alexa skill.' }, 403);
-    }
-  } else {
-    // First verified skill to call: remember it and refuse every other skill from now on.
-    await deps.store.patchMeta({ skillId });
-    meta.skillId = skillId;
+  if (!expected) {
+    // Amazon's signature says the request came from Alexa, not whose skill sent it. Until someone
+    // says the pairing code from the dashboard, a skill is told how to pair and nothing else.
+    return json(await handlePairing(deps, envelope, skillId, (reason) => noteRejection(deps, reason)));
+  }
+  if (!safeEqual(skillId, expected)) {
+    noteRejection(
+      deps,
+      `Refused Alexa skill ${skillId.slice(0, 80)}: this bridge is paired with a different skill (${expected.slice(0, 80)}). If the refused one is yours, forget the paired skill on the dashboard and pair again.`,
+    );
+    return json({ error: 'This bridge is paired with a different Alexa skill.' }, 403);
   }
 
   return json(await handleAlexa(deps, envelope, meta, { startedAt }));
@@ -170,7 +173,7 @@ async function route(deps: Deps, request: Request, url: URL, startedAt: number):
   if (first === 'app' && second && !extra) {
     const refused = refuse(deps.env, request, second);
     if (refused) return refused;
-    const status = await buildStatus(deps);
+    const status = await buildStatus(deps, { pairingCode: true });
     if (url.searchParams.get('part') === 'live') return htmlFragment(dashboardLists(status));
     const nonce = crypto.randomUUID().replace(/-/g, '');
     return dashboardPage(status, url.origin, second, nonce);
@@ -184,6 +187,7 @@ async function route(deps: Deps, request: Request, url: URL, startedAt: number):
     if (second === 'inbox' && !extra && method === 'GET') return apiInbox(deps, url);
     if (second === 'messages' && rest.length === 1 && method === 'GET') return apiMessage(deps, rest[0]!);
     if (second === 'unpair' && !extra && method === 'POST') return apiUnpair(deps);
+    if (second === 'pairing-code' && !extra && method === 'POST') return apiNewPairingCode(deps);
   }
 
   return text('Not found', 404);
