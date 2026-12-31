@@ -96,8 +96,8 @@ const NOTE_NOUN = '(?:a |an |another )?(?:quick |voice |new )?(?:note|message|me
 /** "That" as a link word ("a note that the gate is open"), not as what the note is about ("that is wrong"). */
 const HELPING_VERB = '(?:is|was|are|were|will|would|should|can|could|has|had|have|does|did|may|might|must)';
 const THAT = `that(?!\\s+(?:${HELPING_VERB}\\b|(?:${HELPING_VERB}|wo|ca|do)n['’‘]t\\b))`;
-/** "To" as a link word ("tell Cowork to draft it"), not the start of "to-do list". */
-const TO = 'to(?![ -]do list\\b)';
+/** "To" as a link word ("tell Cowork to draft it"), not the start of "to-do list", however that was written. */
+const TO = 'to(?![^a-z0-9]+do lists?\\b)';
 const SAYING = `(?: that says| ${THAT}| saying| to say| which says)`;
 /** Verbs that dictate: the words after "take a note" are the note. */
 const DICTATE = '(?:take|make|leave|jot)';
@@ -258,7 +258,8 @@ const MODEL_VAGUE = [
   re(`${MODEL_VERB} the (?<choice>smartest|fastest|quickest|cheapest|strongest|most capable)${MODEL_TAIL}`),
   // Not "the regular one" or "the standard one": a coffee, a size, a plan.
   re(`${MODEL_VERB}(?: the| your)? (?<choice>normal|usual) one${MODEL_TAIL}`),
-  re(`${LOOSE_VERB}(?: claude)? (?<choice>${oneOf(MODEL_NAMES)})${MODEL_TAIL}`),
+  re(`${LOOSE_VERB}(?: claude)? (?<choice>${oneOf(MODEL_NAMES)})(?: one| version)?${MODEL_TAIL}`),
+  re(`${LOOSE_VERB} (?:the|a) (?<choice>${oneOf(MODEL_NAMES)}) (?:one|version)${MODEL_TAIL}`),
 ];
 const MODEL_RESET = re('reset (?:the |your )?model');
 
@@ -267,7 +268,22 @@ export function modelChoice(spoken: string): string | null {
   const key = normalize(spoken)
     .replace(/^(?:the|a|claude) /, '')
     .replace(/ (?:model|one|version)$/, '');
-  return MODEL_WORDS[key] ?? null;
+  return Object.hasOwn(MODEL_WORDS, key) ? MODEL_WORDS[key]! : null;
+}
+
+/**
+ * Whether the slot of Alexa's own model intent names a model plainly. Only the slot arrives:
+ * "haiku" from "use haiku", "fast" from "use the fast model", "the fast one" from "use the fast
+ * one". A bare model word counts, because that is what the samples with "model" leave there. With
+ * anything around it the words are read as "use <words>", so "the best" and "the second one" name
+ * no model: they would do as well for a pick among things Claude listed.
+ */
+export function namesModel(slot: string): boolean {
+  const words = normalize(slot);
+  if (!words) return false;
+  if (Object.hasOwn(MODEL_WORDS, words)) return true;
+  const said = parseCommand(`use ${words}`);
+  return said.type === 'model' && !said.vague;
 }
 
 export function normalize(raw: string): string {
@@ -307,6 +323,8 @@ const BREAKS = ',;:–—';
 const TRAILERS = ',;:–—-';
 /** A letter or a number in any script. */
 const WORDLIKE = /[\p{L}\p{N}]/u;
+/** What a note can begin with when it is glued to the command: a letter, a number or a currency sign. */
+const NOTE_START = /[\p{L}\p{N}\p{Sc}]/u;
 
 /**
  * The words between two positions of the normalized text, as they were said: with their capitals,
@@ -329,8 +347,13 @@ function asSaid(raw: string, normalized: string, start: number, end: number): st
     const first = from;
     while (from > floor && !BREAKS.includes(raw[from - 1]!) && !space(from - 1)) from -= 1;
     // Unless they are glued to the last word of the command: "a note...buy milk", "a note/buy milk".
+    // Then the note begins at its first letter, number or currency sign: "a note.$5", "a note.Émile".
     if (from === floor && floor > 0) {
-      from = first;
+      while (from < first) {
+        const ch = String.fromCodePoint(raw.codePointAt(from)!);
+        if (NOTE_START.test(ch)) break;
+        from = Math.min(first, from + ch.length);
+      }
       break;
     }
     // A whole word of such characters ("½ cup", "東京 trip") is part of the note too.
@@ -420,8 +443,14 @@ const IDIOM = re('you can say that again');
 /**
  * Asked while the bridge waits for an answer or for the words of a note, these ask how that works.
  * At any other time they are for Claude ("what should I say" about a speech or a difficult talk).
+ * Only small words may stand around them. With "I said" or "can you" in front, or with more words
+ * behind ("what should I say to her"), they are an answer or a note to pass on.
  */
-const UNSURE = re('(?:what (?:do|should|can|shall) i (?:say|do|answer)|how do i (?:answer|reply|respond))(?: now| here)?');
+const UNSURE = re(
+  `(?:(?:ok|okay|um|uh|er|erm|hmm|so|well|wait|sorry|alexa|please|(?:hey |hi |hello )?${CLAUDE}|ask ${CLAUDE}) )*` +
+    '(?:what (?:do|should|can|shall) i (?:say|do|answer)|how do i (?:answer|reply|respond))(?: now| here)?' +
+    `(?: please| thanks| thank you| ${CLAUDE})*`,
+);
 
 const MAX_READINGS = 12;
 
@@ -542,9 +571,9 @@ export function isSkip(raw: string): boolean {
   return readings(normalize(raw), true).some((reading) => SKIP.test(reading.text));
 }
 
-/** True for "what should I say?" and the like, with the same words around it that "help" may have ("okay", "please"). */
+/** True for "what should I say?" and the like, with or without an "okay" in front or a "please" behind. */
 export function isUnsure(raw: string): boolean {
-  return readings(normalize(raw)).some((reading) => UNSURE.test(reading.text));
+  return UNSURE.test(normalize(raw));
 }
 
 /** The words after "my answer is", or null when the utterance does not start that way. */

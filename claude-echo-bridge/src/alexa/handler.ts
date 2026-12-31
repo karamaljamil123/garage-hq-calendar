@@ -3,7 +3,7 @@ import { MODEL_ALIASES, modelLabel, resolveModel } from '../claude/models';
 import { contextTurns } from '../store/bridge-store';
 import type { BridgeMeta, Deps, OutboxMessage, PendingAnswer } from '../types';
 import { ago, errorMessage, skillName } from '../util';
-import { type Command, NOTE_LABELS, explicitAnswer, isEmptyNote, isHardStop, isSkip, isUnsure, modelChoice, normalize, parseCommand } from './commands';
+import { type Command, NOTE_LABELS, explicitAnswer, isEmptyNote, isHardStop, isSkip, isUnsure, modelChoice, namesModel, normalize, parseCommand } from './commands';
 import { count, firstSentences, plain, ssml, takeChunk, toSpeakable } from './speech';
 
 // ---------------------------------------------------------------------------
@@ -402,11 +402,11 @@ function interpret(name: string, slots: Record<string, AlexaSlot>): Heard {
       const slot = slots.model;
       const match = slot?.resolutions?.resolutionsPerAuthority?.find((r) => r.status?.code === 'ER_SUCCESS_MATCH');
       const id = match?.values?.[0]?.value?.id;
+      const words = slotText(slot);
       // An empty choice makes the Echo say which models there are.
-      const choice = (id && modelChoice(id)) || modelChoice(slotText(slot)) || '';
-      // "Use the fast one" names no model, whichever way Alexa passed it on.
-      const words = parseCommand(`use ${slotText(slot)}`);
-      return { type: 'model', choice, ...(choice && words.type === 'model' && words.vague ? { vague: true } : {}) };
+      const choice = (id && modelChoice(id)) || modelChoice(words) || '';
+      // "Use the fast one" and "use the second one" name no model, whichever way Alexa passed them on.
+      return { type: 'model', choice, ...(words && !namesModel(words) ? { vague: true } : {}) };
     }
     case 'StatusIntent':
       return { type: 'status' };
@@ -485,12 +485,14 @@ async function onIntent(ctx: Ctx): Promise<Turn> {
   // "Later" and "not now" turn an offer down. What was offered stays where it is.
   if (offer && heard.type === 'skip') return { say: ['Okay.'], keepLastSpeech: true };
   const turn = await run(ctx, heard);
+  if (turn.offer || turn.awaiting || turn.end) return turn;
+  // A turn that only answered an aside (repeat, help, status, something not understood) leaves the
+  // offer standing.
   const aside =
     heard.type === 'repeat' || heard.type === 'help' || heard.type === 'unheard' || heard.type === 'status' || (heard.type === 'model' && !heard.choice);
-  if (!aside || turn.offer || turn.awaiting || turn.end) return turn;
-  // A turn that only answered an aside (repeat, help, status, something not understood) leaves
-  // standing what stood before it: the offer, or that Claude had asked something.
-  return { ...turn, ...(offer ? { offer } : {}), ...(ctx.state.asked ? { asked: true } : {}) };
+  // And while the last thing said stays what a repeat would say, it stays true that Claude asked
+  // something with it: after an aside, and when Claude could not be reached with the answer.
+  return { ...turn, ...(aside && offer ? { offer } : {}), ...(ctx.state.asked && turn.keepLastSpeech ? { asked: true } : {}) };
 }
 
 /**
@@ -550,12 +552,14 @@ async function run(ctx: Ctx, heard: Heard): Promise<Turn> {
       const hint = WAITING_HINT.exec(said)?.[0] ?? '';
       const last = said.slice(0, said.length - hint.length);
       const after = hint && !ctx.envelope.session?.new ? [hint.trim()] : [];
-      if (!CONTINUE_INVITE.test(last)) return { say: [last, ...after], keepLastSpeech: true };
+      // Said again, the hint is an offer again, unless a "yes" would answer a question from Claude.
+      const read = after.length && !ctx.state.asked ? { offer: 'read' as const } : {};
+      if (!CONTINUE_INVITE.test(last)) return { say: [last, ...after], keepLastSpeech: true, ...read };
       // Only invite "continue" again while it would still bring the rest.
       const pending = conv.pending;
       const kept = pending && deps.now() - pending.startedAt <= (pending.done ? PENDING_KEEP_MS : PENDING_LOST_MS);
       if (kept) return { say: [last, ...after], keepLastSpeech: true, offer: 'continue' };
-      return { say: [last.replace(CONTINUE_INVITE, '') || 'Sorry, I no longer have that answer. Please ask again.', ...after], keepLastSpeech: true };
+      return { say: [last.replace(CONTINUE_INVITE, '') || 'Sorry, I no longer have that answer. Please ask again.', ...after], keepLastSpeech: true, ...read };
     }
     case 'status':
       return status(ctx);

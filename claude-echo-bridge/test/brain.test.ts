@@ -173,4 +173,11 @@ describe('voice brain', () => {
     expect(prompt).toContain('en-GB');
     expect(prompt).toContain('I live in Leeds.');
   });
+
+  it('names commands that work whatever was said before', () => {
+    const prompt = buildSystemPrompt(request(), Date.UTC(2026, 11, 31, 9));
+    // "Read them again" is passed to Claude when Claude has just asked something; naming the messages always works.
+    expect(prompt).toContain('"read my messages again"');
+    expect(prompt).not.toContain('read them again');
+  });
 });

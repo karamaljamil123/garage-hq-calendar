@@ -119,7 +119,7 @@ Start with "Alexa, open Claude Bridge". After that the microphone stays open and
 | Say | What happens |
 | --- | --- |
 | a question, or anything not listed below | Claude answers. |
-| "read my messages", "any messages?" | Reads what your Claudes left. "Read them again" plays the last ones once more. |
+| "read my messages", "any messages?" | Reads what your Claudes left. "Read my messages again" plays the last ones once more. |
 | "take a note …", "write this down …", "remember to …", "tell my Claudes …" | Leaves a voice note for your Claude sessions. "Take a note" by itself asks what the note should say. |
 | "tell Claude Code to …", "tell Cowork to …", "leave a note for Cowork …" | Leaves a note addressed to that one. It stays new until that Claude collects it. |
 | "continue", "go on", "next" | Plays the rest of a long answer. When the Echo has just offered more ("say continue", "say read my messages"), "yes" does the same. |

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { explicitAnswer, isEmptyNote, isHardStop, isSkip, modelChoice, parseCommand, warmCommands } from '../src/alexa/commands';
+import { explicitAnswer, isEmptyNote, isHardStop, isSkip, isUnsure, modelChoice, namesModel, parseCommand, warmCommands } from '../src/alexa/commands';
 
 const type = (said: string) => parseCommand(said).type;
 /** A note command; one that names a Claude also carries that Claude's label. */
@@ -457,12 +457,19 @@ describe('everyday phrases that only look like commands', () => {
     for (const said of [
       'go with the cheapest', "let's go with the middle one", 'go with the best one', 'try the cheaper one', 'go with the fastest', 'go with the standard one',
       'can we go with the standard one', 'use the regular one', "i'd like to go with the middle one", 'try the fast one', 'go with the default',
+      'try a sonnet', 'go with the haiku', 'try the opus',
     ]) chat(said);
     for (const [said, choice] of [
       ['try opus', 'opus'], ['go with opus', 'opus'], ['go with the sonnet model', 'sonnet'], ['go with the fast model', 'haiku'], ['try the default model', 'default'],
       ['switch to the regular model', 'default'], ['switch to the usual one', 'default'], ['use the normal one', 'default'],
     ] as const) {
       expect(parseCommand(said), said).toMatchObject({ type: 'model', choice });
+    }
+    // A named model stays named with "one" or "version" behind it.
+    for (const [said, choice] of [
+      ['try the opus one', 'opus'], ['go with the sonnet version', 'sonnet'], ['try opus version', 'opus'], ["let's go with the haiku one", 'haiku'], ['go with a fable one for now', 'fable'],
+    ] as const) {
+      expect(parseCommand(said), said).toEqual({ type: 'model', choice, vague: true });
     }
   });
 
@@ -614,10 +621,19 @@ describe('the words of a note', () => {
     expect(parseCommand('tell Claude Code to-do list is done')).toEqual(note('For Claude Code: To-do list is done'));
     expect(parseCommand('tell claude code to do list is done')).toEqual(note('For Claude Code: To do list is done'));
     expect(parseCommand('tell Claude Code to-do the dishes')).toEqual(note('For Claude Code: Do the dishes'));
+    expect(parseCommand('tell Cowork to - do list is done')).toEqual(note('For Cowork: To - do list is done'));
+    expect(parseCommand('tell cowork to-do lists are long')).toEqual(note('For Cowork: To-do lists are long'));
+    expect(parseCommand('tell cowork to do the lists')).toEqual(note('For Cowork: Do the lists'));
     expect(parseCommand('take a note...buy milk')).toEqual(note('Buy milk'));
     expect(parseCommand('take a note/buy milk')).toEqual(note('Buy milk'));
     expect(parseCommand('take a note.buy milk')).toEqual(note('Buy milk'));
     expect(parseCommand('take a note—buy milk')).toEqual(note('Buy milk'));
+    // What is glued on is left out only as far as the note's first letter, digit or currency sign.
+    expect(parseCommand('take a note.$5 for lunch')).toEqual(note('$5 for lunch'));
+    expect(parseCommand('take a note.Émile called')).toEqual(note('Émile called'));
+    expect(parseCommand('tell Cowork.Émile is here')).toEqual(note('For Cowork: Émile is here'));
+    expect(parseCommand('take a note...€20 for the taxi')).toEqual(note('€20 for the taxi'));
+    expect(parseCommand('take a note:"buy milk"')).toEqual(note('"buy milk"'));
   });
 
   it('keeps "that" before any helping verb, and with a curly apostrophe', () => {
@@ -660,3 +676,32 @@ describe('the words of a note', () => {
   });
 });
 
+describe('helpers for the conversation', () => {
+  it('knows "what should I say?" with the words people put around it, and nothing wider', () => {
+    for (const said of [
+      'what should i say', 'What do I say?', 'how do i answer', 'what can i do now', 'how do I reply', 'okay what do i say', 'what should i say please',
+      'um what should i say', 'what do i say claude', 'so what do i say', 'well what should i do here', 'hey claude what should i say', 'sorry what do i say now',
+      'okay um what shall i answer please',
+    ]) expect(isUnsure(said), said).toBe(true);
+    // More words make it an answer or a note to pass on, and so does a request wrapped around it.
+    for (const said of [
+      'what should i say to her', 'what do i do about the invoice', 'how do i answer that', 'i said what do i do', 'can you what should i say',
+      'i want to what should i say', 'can i what do i say', 'you can what should i say', 'just what should i say to them', 'what', 'say what', '',
+    ]) expect(isUnsure(said), said).toBe(false);
+  });
+
+  it('knows when the slot of Alexa\'s model intent names a model plainly', () => {
+    // "use haiku", "use the sonnet model", "use the default"; and a bare word, which is what "use the fast model" leaves in the slot.
+    for (const slot of ['haiku', 'Haiku', 'opus 5', 'the sonnet model', 'the fast model', 'the default', 'default', 'fast', 'best', 'cheapest', 'most capable', 'usual', 'hi coo']) {
+      expect(namesModel(slot), slot).toBe(true);
+    }
+    // Words that would do as well for a pick among things Claude listed, or that name no model at all.
+    for (const slot of ['the fast one', 'the best', 'the cheapest', 'the second one', 'that one', 'the quick', 'a haiku', 'the sonnet', 'the usual', 'banana', '']) {
+      expect(namesModel(slot), slot).toBe(false);
+    }
+  });
+
+  it('reads "read my messages again" as naming the messages, whatever Claude asked before', () => {
+    expect(parseCommand('read my messages again')).toEqual({ type: 'read', again: true });
+  });
+});
