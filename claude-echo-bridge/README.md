@@ -102,9 +102,10 @@ Give it the bridge's address only, never your token. It writes the skill's files
 The first time, a browser window opens: sign in to Amazon with the account your Echo uses and select **Allow**. When the tool then asks about linking an AWS account, answer `n`; the bridge needs none. It creates the skill for all five kinds of English, builds the voice model, switches testing on, and prints the skill's ID.
 
 - On a computer without a browser, add `--no-browser`. It prints a link that you can open on any device, and asks for the code that page shows.
-- If it says there is no Vendor ID, that Amazon account is not a developer account yet. Open the developer console once, finish the short registration, and run the command again.
-- Run the same command again whenever an update of the bridge changes the voice model. As long as `~/claude-bridge-skill` is still there, it updates your skill instead of making a second one.
+- If it says there is no Vendor ID, that Amazon account is not a developer account yet. Open the developer console once, finish the short registration, and run the command again; it asks you to sign in once more.
+- Run the same command again whenever an update of the bridge changes the voice model. As long as `~/claude-bridge-skill` is still there, it updates your skill instead of making a second one, and it keeps the choices of earlier runs: a name of your own (`--invocation`) and the notification add-on (`--proactive`), both described further down.
 - Amazon's tool keeps your sign-in in the folder `~/.ask` on that computer. Delete that folder to sign out.
+- If Amazon's tool was used on that computer before, the command uses the sign-in it already holds, and says so before it makes the skill. To make the skill under another Amazon account, add `--profile` and a new name, for example `--profile echo`; then it asks for a sign-in again.
 
 This route has been run with Amazon's real tool against a stand-in for Amazon's service, not against Amazon itself, and Amazon has not updated the tool since early 2024. If its sign-in fails, use Route A.
 
@@ -238,9 +239,9 @@ By default a message waits until you say "Alexa, open Claude Bridge". Two option
 4. Set `ALEXA_CLIENT_ID` and `ALEXA_CLIENT_SECRET` on the bridge.
 5. In the Alexa app, open the skill's settings and allow notifications, then open the skill once on the Echo.
 
-If you created the skill with the one-command route, steps 1 to 3 shrink to two commands: `npm run alexa:deploy -- https://YOUR-BRIDGE --proactive` uploads a manifest that already holds both entries, and `npx ask-cli@2.30.7 smapi get-skill-credentials -s YOUR-SKILL-ID` prints the client id and client secret. Go on with step 4.
+If you created the skill with the one-command route, steps 1 to 3 shrink to two commands: `npm run alexa:deploy -- https://YOUR-BRIDGE --proactive` uploads a manifest that already holds both entries, and `npx ask-cli@2.30.7 smapi get-skill-credentials -s YOUR-SKILL-ID` prints the client id and client secret. Go on with step 4. Later runs of the command keep the add-on; `--no-proactive` takes it off again. Use this way rather than steps 1 to 3 for such a skill: the command uploads its own manifest each time the skill changes, which would take entries added by hand out again.
 
-To get the skill's files without contacting Amazon, `node alexa/build-model.mjs --package --endpoint https://YOUR-BRIDGE/alexa --out ~/claude-bridge-skill` writes them, and `ask deploy` in that folder creates the skill. Keep the folder outside any repository, since it contains your bridge's address.
+To get the skill's files without contacting Amazon, `node alexa/build-model.mjs --package --endpoint https://YOUR-BRIDGE/alexa --out ~/claude-bridge-skill` writes them, and `ask deploy` in that folder creates the skill. The folder has to be outside any repository, since the files contain your bridge's address; the command refuses one that is not.
 
 ## Claude Code plugin
 
@@ -306,7 +307,7 @@ curl -X POST https://YOUR-BRIDGE/api/say -H "Authorization: Bearer YOUR-TOKEN" \
 npm run alexa:model -- --invocation "garage helper"
 ```
 
-Paste the regenerated file from `alexa/models/` into the JSON Editor and build the skill again. Without a computer, change the `"invocationName"` line at the top of the JSON Editor by hand instead (lower-case letters and spaces), then save and build. If you created the skill with the one-command route, run that again with the new name instead: `npm run alexa:deploy -- https://YOUR-BRIDGE --invocation "garage helper"`.
+Paste the regenerated file from `alexa/models/` into the JSON Editor and build the skill again. Without a computer, change the `"invocationName"` line at the top of the JSON Editor by hand instead (lower-case letters and spaces), then save and build. If you created the skill with the one-command route, run that again with the new name instead: `npm run alexa:deploy -- https://YOUR-BRIDGE --invocation "garage helper"`. Later runs keep that name.
 
 Then set `SKILL_NAME` on the bridge to the same name (see [Settings](#settings)). Otherwise the Echo's own hints, the dashboard and the Claude tools keep saying "Claude Bridge".
 
@@ -367,6 +368,6 @@ Layout: `src/alexa` (voice conversation, signature check), `src/claude` (spoken 
 
 Tested here: unit tests, a type check, and an end-to-end run of the real Worker in Cloudflare's local runtime, driven by correctly signed Alexa requests (with a test certificate chain), a real connector client in both protocol versions, the plugin's own hook command, and a stand-in for the Claude API. That run includes pairing by code, a stranger's skill being told nothing, and unpairing. The signature check also passes a real, current Amazon certificate chain up to the signature itself, which only Amazon can produce. The voice model is checked against Amazon's published rules.
 
-Also tried by hand, against the bridge running locally: a real Claude Code session left a message and a question through the connector, a simulated Echo read them out and gave an answer and a voice note, and a second Claude Code session found both. The Claude Code plugin was installed with the commands above, given its settings, and its connector connected. The one-command skill setup was run with Amazon's real command-line tool (sign-in by link, creating, updating) against a stand-in for Amazon's service, on Linux only.
+Also tried by hand, against the bridge running locally: a real Claude Code session left a message and a question through the connector, a simulated Echo read them out and gave an answer and a voice note, and a second Claude Code session found both. The Claude Code plugin was installed with the commands above, given its settings, and its connector connected. The one-command skill setup was run with Amazon's real command-line tool against a stand-in for Amazon's service, on Linux only: sign-in by link, an account that is not a developer account yet, creating, updating, and keeping an earlier name and add-on.
 
 Not yet tested against the real services, because that needs your accounts: Amazon accepting the voice model or the skill's files and calling the deployed bridge, the command-line tool's sign-in at Amazon, an Echo that runs Alexa+, how Alexa writes down the spoken pairing digits, a real Cloudflare deployment and its processor-time limit, the Claude apps adding the connector, live Claude API calls, Voice Monkey, and Alexa notifications. Expect the first real run to need a small adjustment or two; the dashboard's **Last problem** box is the place to look.

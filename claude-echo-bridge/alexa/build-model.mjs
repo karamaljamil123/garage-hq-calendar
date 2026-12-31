@@ -13,14 +13,51 @@
  *                                (alexa/deploy-skill.mjs does both steps in one go.)
  *   --endpoint https://…/alexa   the bridge address to put in the skill package
  *   --proactive                  add the notification-ring add-on to the skill package
- *   --out <folder>               write somewhere else (use this with --package: keep your address out of git)
+ *   --out <folder>               write somewhere else. A package with your address in it is only written
+ *                                outside a repository, so --package with --endpoint needs this.
  */
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const PLACEHOLDER_ENDPOINT = 'https://YOUR-BRIDGE.workers.dev/alexa';
+
+/**
+ * The repository a folder is in, if any, looked up where the folder really is: a path can lead into a
+ * repository through a link. A skill package holds the bridge's address, so it stays out of git.
+ */
+export function repositoryAround(folder) {
+  let real = resolve(folder);
+  const notMadeYet = [];
+  while (!existsSync(real) && dirname(real) !== real) {
+    notMadeYet.unshift(basename(real));
+    real = dirname(real);
+  }
+  try {
+    real = realpathSync(real);
+  } catch {
+    // Not readable: go by the path as it was written.
+  }
+  for (let at = join(real, ...notMadeYet); ; at = dirname(at)) {
+    if (existsSync(join(at, '.git'))) return at;
+    if (dirname(at) === at) return null;
+  }
+}
+
+/** Whether Node was started with the file at this module address, also when reached through a link. */
+export function startedAs(moduleUrl, script = process.argv[1]) {
+  if (!script) return false;
+  try {
+    return realpathSync.native(script) === realpathSync.native(fileURLToPath(moduleUrl));
+  } catch {
+    return false;
+  }
+}
+
+/** A folder as typed, with a leading ~ read as the home folder even where the shell does not. */
+export const folderPath = (typed) => resolve(typed.replace(/^~(?=$|[\\/])/, homedir()));
 
 export function readSources(dir = HERE) {
   return {
@@ -328,8 +365,14 @@ function main() {
     process.exit(1);
   }
 
-  const outDir = options.out ? resolve(options.out) : HERE;
+  const outDir = options.out ? folderPath(options.out) : HERE;
   const files = buildFiles(sources, options);
+  if (options.package && options.endpoint && !options.check) {
+    const repository = repositoryAround(outDir);
+    if (repository) {
+      throw new Error(`${outDir} is inside the repository at ${repository}. The skill package holds your bridge's address, so write it elsewhere: add --out and a folder outside the repository.`);
+    }
+  }
   if (options.check) {
     const stale = files.filter(([path, contents]) => {
       const full = join(outDir, path);
@@ -353,11 +396,11 @@ function main() {
   console.log(`  invocation name: "${model.interactionModel.languageModel.invocationName}"`);
   console.log(`  ${intents.length} intents, ${samples} sample phrases, locales: ${sources.source.locales.join(', ')}`);
   if (options.package && !options.endpoint) console.log(`  The skill package still has the placeholder address ${PLACEHOLDER_ENDPOINT}; pass --endpoint.`);
-  if (options.package && options.endpoint) console.log(`  To create the skill from it: cd ${outDir} && ask deploy`);
+  if (options.package && options.endpoint) console.log(`  To create the skill from it: cd "${outDir}" && ask deploy`);
   if (!options.package) console.log('  Paste models/<your Echo language>.json into the JSON Editor of the Alexa developer console.');
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedAs(import.meta.url)) {
   try {
     main();
   } catch (err) {
