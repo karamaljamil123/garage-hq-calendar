@@ -126,9 +126,9 @@ Start with "Alexa, open Claude Bridge". After that the microphone stays open and
 | "repeat", "what was that?" | Says the last thing again. While one of your Claudes is waiting for an answer, it asks the question again. |
 | an answer, when one of your Claudes asked something | Goes back to the Claude that asked. |
 | "my answer is …" | Passes on exactly those words. Use it when the answer is itself a command word, like "stop", "cancel" or "skip". With one question waiting it also works in one breath: "Alexa, tell Claude Bridge my answer is yes". |
-| "skip", "later" | Leaves a waiting question unanswered. "Stop" also leaves it, and it is asked again next time. |
+| "skip", "later" | Leaves a waiting question unanswered; it is not asked again. "Stop" keeps it, and it is asked again next time. |
 | "new conversation", "start over" | Forgets the conversation so far. |
-| "use haiku", "use sonnet", "use opus", "use fable" | Switches the model. "Use the default" switches back. |
+| "use haiku", "use sonnet", "use opus", "use fable" | Switches the model. "Use the default" switches back. A description ("use the fast one") works too, except right after Claude asked you something: then it is your answer. |
 | "status" | Says whether the bridge is connected and which model it is using. |
 | "help" | Says the main ones. |
 | "stop", "goodbye", "that's all", "close Claude Bridge" | Ends the session. |

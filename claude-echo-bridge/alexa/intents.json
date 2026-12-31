@@ -153,7 +153,6 @@
         "what did i miss",
         "what's new",
         "anything new",
-        "read them",
         "check for messages",
         "check for new messages"
       ]
@@ -162,7 +161,6 @@
       "name": "ReadAgainIntent",
       "_comment": "Hear messages that were already read out once more.",
       "samples": [
-        "read them again",
         "read my messages again",
         "read the messages again",
         "play my messages again",

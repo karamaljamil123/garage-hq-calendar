@@ -3,7 +3,7 @@ import { MODEL_ALIASES, modelLabel, resolveModel } from '../claude/models';
 import { contextTurns } from '../store/bridge-store';
 import type { BridgeMeta, Deps, OutboxMessage, PendingAnswer } from '../types';
 import { ago, errorMessage, skillName } from '../util';
-import { type Command, NOTE_LABELS, explicitAnswer, isEmptyNote, isHardStop, isSkip, modelChoice, normalize, parseCommand } from './commands';
+import { type Command, NOTE_LABELS, explicitAnswer, isEmptyNote, isHardStop, isSkip, isUnsure, modelChoice, normalize, parseCommand } from './commands';
 import { count, firstSentences, plain, ssml, takeChunk, toSpeakable } from './speech';
 
 // ---------------------------------------------------------------------------
@@ -109,8 +109,10 @@ const QUESTION_TTL_MS = 24 * 60 * 60 * 1000;
 const PENDING_LOST_MS = 45_000;
 /** The unread rest of an answer is kept this long; after that "continue" is a new request. */
 const PENDING_KEEP_MS = 30 * 60_000;
-/** How a part of an answer ends while more of it is kept. */
-const CONTINUE_INVITE = /\s*(?:There is more\. )?Say continue (?:for more|to hear the rest)\.$/;
+/** How a part of an answer ends while more of it is kept, or still being written. */
+const CONTINUE_INVITE = /\s*(?:(?:There is more\. )?Say continue (?:for more|to hear the rest)\.|I'm still working on that\. Say continue in a moment\.)$/;
+/** What a one-shot request ends with while messages wait. */
+const WAITING_HINT = /\s*By the way, you have (?:a message|\d+ messages) waiting\. Say read my messages\.$/;
 /** Most of an answer that is kept for "continue" (about five spoken stretches). */
 const PENDING_CHARS = 12_000;
 const CAME_UP_EMPTY = 'Sorry, I came up empty on that one. Try asking again.';
@@ -401,7 +403,10 @@ function interpret(name: string, slots: Record<string, AlexaSlot>): Heard {
       const match = slot?.resolutions?.resolutionsPerAuthority?.find((r) => r.status?.code === 'ER_SUCCESS_MATCH');
       const id = match?.values?.[0]?.value?.id;
       // An empty choice makes the Echo say which models there are.
-      return { type: 'model', choice: (id && modelChoice(id)) || modelChoice(slotText(slot)) || '' };
+      const choice = (id && modelChoice(id)) || modelChoice(slotText(slot)) || '';
+      // "Use the fast one" names no model, whichever way Alexa passed it on.
+      const words = parseCommand(`use ${slotText(slot)}`);
+      return { type: 'model', choice, ...(choice && words.type === 'model' && words.vague ? { vague: true } : {}) };
     }
     case 'StatusIntent':
       return { type: 'status' };
@@ -470,15 +475,22 @@ async function onIntent(ctx: Ctx): Promise<Turn> {
   let heard = interpret(name, slots);
   // After "there are 12 more, say read my messages", "continue" and "next" mean the messages.
   if (offer === 'read' && heard.type === 'continue') heard = { type: 'read', again: false };
-  // After Claude asked something, "no" and friends are an answer for Claude, not a goodbye.
-  if (heard.type === 'stop' && !heard.thanks && ctx.state.asked && said) heard = { type: 'chat', text: sentenceCase(said) };
+  if (ctx.state.asked && said) {
+    // After Claude asked something, "no" and friends are an answer for Claude, not a goodbye. So are
+    // words that name nothing: "read them" after "shall I read them?", "use the cheapest" after "which one?".
+    const answers =
+      (heard.type === 'stop' && !heard.thanks) || (heard.type === 'read' && heard.vague && offer !== 'read') || (heard.type === 'model' && heard.vague);
+    if (answers) heard = { type: 'chat', text: sentenceCase(said) };
+  }
   // "Later" and "not now" turn an offer down. What was offered stays where it is.
   if (offer && heard.type === 'skip') return { say: ['Okay.'], keepLastSpeech: true };
   const turn = await run(ctx, heard);
-  // A turn that only answered an aside (repeat, help, status, something not understood) leaves the offer standing.
   const aside =
     heard.type === 'repeat' || heard.type === 'help' || heard.type === 'unheard' || heard.type === 'status' || (heard.type === 'model' && !heard.choice);
-  return aside && offer && !turn.offer && !turn.awaiting && !turn.end ? { ...turn, offer } : turn;
+  if (!aside || turn.offer || turn.awaiting || turn.end) return turn;
+  // A turn that only answered an aside (repeat, help, status, something not understood) leaves
+  // standing what stood before it: the offer, or that Claude had asked something.
+  return { ...turn, ...(offer ? { offer } : {}), ...(ctx.state.asked ? { asked: true } : {}) };
 }
 
 /**
@@ -532,11 +544,18 @@ async function run(ctx: Ctx, heard: Heard): Promise<Turn> {
     }
     case 'repeat': {
       const conv = await deps.store.getConversation(userKey);
-      const last = conv.lastSpeech || "I haven't said anything yet.";
-      if (!CONTINUE_INVITE.test(last)) return { say: [last], keepLastSpeech: true };
-      // Only invite "continue" again while the rest is still kept.
-      const kept = conv.pending && !(conv.pending.done && deps.now() - conv.pending.startedAt > PENDING_KEEP_MS);
-      return kept ? { say: [last], keepLastSpeech: true, offer: 'continue' } : { say: [last.replace(CONTINUE_INVITE, '')], keepLastSpeech: true };
+      const said = conv.lastSpeech || "I haven't said anything yet.";
+      // The hint about waiting messages is repeated as it was said, except on a one-shot request:
+      // there it is worked out afresh.
+      const hint = WAITING_HINT.exec(said)?.[0] ?? '';
+      const last = said.slice(0, said.length - hint.length);
+      const after = hint && !ctx.envelope.session?.new ? [hint.trim()] : [];
+      if (!CONTINUE_INVITE.test(last)) return { say: [last, ...after], keepLastSpeech: true };
+      // Only invite "continue" again while it would still bring the rest.
+      const pending = conv.pending;
+      const kept = pending && deps.now() - pending.startedAt <= (pending.done ? PENDING_KEEP_MS : PENDING_LOST_MS);
+      if (kept) return { say: [last, ...after], keepLastSpeech: true, offer: 'continue' };
+      return { say: [last.replace(CONTINUE_INVITE, '') || 'Sorry, I no longer have that answer. Please ask again.', ...after], keepLastSpeech: true };
     }
     case 'status':
       return status(ctx);
@@ -577,7 +596,7 @@ async function onNoteBody(ctx: Ctx, name: string, said: string | null, label: st
     const command = parseCommand(said);
     if (command.type === 'stop' || command.type === 'skip') return { say: ['Okay, no note taken.'] };
     if (command.type === 'repeat') return askForNote(label);
-    if (command.type === 'help' || UNSURE.test(normalize(said))) return askForNote(label, NOTE_HELP);
+    if (command.type === 'help' || isUnsure(said)) return askForNote(label, NOTE_HELP);
     // "Take a note buy milk" said twice over is still one note, "Buy milk".
     if (command.type === 'note') {
       if (!command.text) return askForNote(command.label ?? label);
@@ -609,7 +628,7 @@ async function onAnswer(ctx: Ctx, id: string, name: string, said: string | null)
   if (name === 'AMAZON.RepeatIntent' || (said && parseCommand(said).type === 'repeat')) {
     return { ...askQuestion(question), keepLastSpeech: true };
   }
-  if (name === 'AMAZON.HelpIntent' || (said && isFreeText(name) && (parseCommand(said).type === 'help' || UNSURE.test(normalize(said))))) {
+  if (name === 'AMAZON.HelpIntent' || (said && isFreeText(name) && (parseCommand(said).type === 'help' || isUnsure(said)))) {
     return { say: [`Just say your answer for ${from}, or say skip. ${ANSWER_HELP}`], awaiting: { kind: 'answer', id }, keepLastSpeech: true };
   }
   if (!said) {
@@ -681,12 +700,6 @@ function remaining(ctx: Ctx): number {
 }
 
 const HOLDING = ['One moment.', 'Let me think.', 'Give me a second.'];
-/**
- * Asked while an answer or a note is being waited for, these ask how that works. At any other time
- * they are for Claude ("what should I say" about a speech, a letter, a difficult talk).
- */
-const UNSURE = /^(?:what (?:do|should|can|shall) i (?:say|do|answer)|how do i (?:answer|reply|respond))(?: now| here)?$/;
-
 /** "Close Garage Helper": the skill's own name, whatever it was set to. */
 function closesSkill(said: string, title: string): boolean {
   const words = normalize(said).replace(/^(?:please|ok|okay|alexa) /, '').replace(/ (?:please|now)$/, '');
@@ -694,7 +707,8 @@ function closesSkill(said: string, title: string): boolean {
   return Boolean(name) && ['exit', 'close', 'quit', 'leave', 'stop', 'end'].some((verb) => words === `${verb} ${name}` || words === `${verb} the ${name}`);
 }
 
-const AFFIRMATIVE = /^(?:yes|yeah|yep|yup|sure|ok|okay|please|yes please|alright|all right|do it|please do|yes do|yes please do|of course|absolutely|definitely|uh huh|mhm+|mm+ ?hm+|m hm+)$/;
+const AFFIRMATIVE =
+  /^(?:yes|yeah|yep|yup|sure|ok|okay|please|alright|all right|do it|please do|yes do|yes please do|of course|absolutely|definitely|uh huh|mhm+|mm+ ?hm+|m hm+)(?: please)?(?: claude)?$/;
 
 /** Says a short holding phrase through Alexa's progressive response API while Claude works. */
 async function sendHolding(ctx: Ctx): Promise<void> {

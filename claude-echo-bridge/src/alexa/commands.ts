@@ -9,11 +9,13 @@
 
 export type Command =
   | { type: 'stop'; thanks?: boolean }
-  | { type: 'read'; again: boolean }
+  /** `vague` is set when the words name nothing ("read them"): after a question from Claude they are its answer. */
+  | { type: 'read'; again: boolean; vague?: boolean }
   /** `label` is set when the note names a Claude, also while `text` is still empty. */
   | { type: 'note'; text: string; label?: string }
   | { type: 'new' }
-  | { type: 'model'; choice: string }
+  /** `vague` is set when the words would do as well for a pick among things Claude listed ("use the fast one", "go with opus"). */
+  | { type: 'model'; choice: string; vague?: boolean }
   | { type: 'continue'; text: string }
   | { type: 'repeat' }
   | { type: 'status' }
@@ -84,14 +86,18 @@ const READ = [
   re('did (?:anyone|anybody|someone) (?:leave (?:me )?(?:a message|any messages|a note|anything)|send (?:me )?(?:a message|any messages|anything)|message me)'),
   re(`has (?:${OTHER_CLAUDES}) (?:finished|replied|answered|said anything)`),
   re(`(?:is there |do you have |have you got |do i have |got )?anything (?:new|waiting|for me|waiting for me)(?: for me)?|what do you have for me|any updates(?: from (?:${OTHER_CLAUDES}|${CLAUDE}))?|what's new|whats new|what is new`),
-  // "Read it" answers an offer from Claude ("want me to read it?"), so it is not here.
-  re(`${YES}(?:go ahead and )?(?:read|play) (?:them|those|that message|the messages?|the next ones?)(?: all)?${ALOUD}(?<again> again| one more time| once more)?`),
+  re(`${YES}(?:go ahead and )?(?:read|play) (?:that message|the messages?)(?: all)?${ALOUD}(?<again> again| one more time| once more)?`),
 ];
+/** "Read them" names nothing. "Read it" answers an offer from Claude ("want me to read it?"), so it is not here at all. */
+const READ_THEM = re(`${YES}(?:go ahead and )?(?:read|play) (?:them|those|the next ones?)(?: all)?${ALOUD}(?<again> again| one more time| once more)?`);
 const READ_AGAIN = re(`(?:repeat|replay) (?:my |the )?(?:last |latest )?${MSG}`);
 
 const NOTE_NOUN = '(?:a |an |another )?(?:quick |voice |new )?(?:note|message|memo|reminder)';
 /** "That" as a link word ("a note that the gate is open"), not as what the note is about ("that is wrong"). */
-const THAT = "that(?! (?:is|was|are|were|will|would|should|can|could|has|had|have|does|did|isn't|wasn't|won't|can't|doesn't|didn't)\\b)";
+const HELPING_VERB = '(?:is|was|are|were|will|would|should|can|could|has|had|have|does|did|may|might|must)';
+const THAT = `that(?!\\s+(?:${HELPING_VERB}\\b|(?:${HELPING_VERB}|wo|ca|do)n['’‘]t\\b))`;
+/** "To" as a link word ("tell Cowork to draft it"), not the start of "to-do list". */
+const TO = 'to(?![ -]do list\\b)';
 const SAYING = `(?: that says| ${THAT}| saying| to say| which says)`;
 /** Verbs that dictate: the words after "take a note" are the note. */
 const DICTATE = '(?:take|make|leave|jot)';
@@ -106,7 +112,7 @@ const NOT_ABOUT = '(?!(?:to|for|about|of|on|from|in|with|regarding|concerning)\\
 const NOT_FOR_SOMEONE = '(?! (?:for|to) (?:my|our|his|her|their|your) )';
 const NOT_A_KIND_OF_NOTE = '(?!(?:taking|takers?|books?|pads?|paper|apps?|worthy|cards?|values?|names?|durations?|frequenc(?:y|ies))\\b)';
 /** "Note that ..." said as a command. After "I'd like to", it is a turn of phrase ("I'd like to note that I disagree"). */
-const NOTE_THAT = re('note that (?<text>.+)');
+const NOTE_THAT = re(`note (?:${THAT} |(?=that ))(?<text>.+)`);
 // "note buy milk" is a note; "note taking apps" and "note the difference between ..." are questions.
 const NOTE_BARE = re(`note (?!(?:to self|that|down|this down|it down|the differences?)\\b)${NOT_A_KIND_OF_NOTE}(?<text>.+)`);
 const NOTE = [
@@ -129,9 +135,10 @@ const NOTE = [
   re(`note to self(?: ${THAT})? (?<text>.+)`),
   NOTE_THAT,
   NOTE_BARE,
-  re(`(?:tell|remind|let|message|ping) (?<who>${ADDRESSEE})(?: know)?(?: ${THAT}| to)? (?<text>.+)`),
-  // "ask claude ..." is a question for the voice itself; "ask claude code to ..." is a note.
-  re(`ask (?<who>${OTHER_CLAUDES})(?: ${THAT}| to| if| whether)? (?<text>.+)`),
+  re(`(?:tell|remind|let|message|ping) (?<who>${ADDRESSEE})(?: know)?(?: ${THAT}| ${TO})? (?<text>.+)`),
+  // "ask claude ..." is a question for the voice itself; "ask claude code to ..." is a note. An "if"
+  // stays in it: "ask Claude Code if the tests pass" without it would say that they do.
+  re(`ask (?<who>${OTHER_CLAUDES})(?: ${THAT}| ${TO})? (?<text>.+)`),
   // "remember that the gate code changed", but not "remember that song by ..." or "remember that time we ...".
   re(`remember (?:that|to) (?!${RECALLED}\\b)(?<text>.+)`),
   re(`remember this (?!(?:conversation|chat|discussion|${RECALLED})\\b)(?<text>.+)`),
@@ -224,19 +231,34 @@ const MODEL_DEFAULTS: Record<string, string> = { default: 'default', normal: 'de
 const MODEL_WORDS: Record<string, string> = { ...MODEL_NAMES, ...MODEL_TRAITS, ...MODEL_DEFAULTS };
 
 const oneOf = (words: Record<string, string>) => `(?:${Object.keys(words).join('|')})`;
-const MODEL_VERB = '(?:use|try|go with|switch to|switch back to|go back to|back to|change back to|switch|change to|talk to|let me talk to|(?:set|change|switch)(?: the)? models? to)';
+const SET_MODEL = '(?:set|change|switch)(?: the)? models? to';
+const MODEL_VERB = `(?:use|switch to|switch back to|go back to|back to|change back to|switch|change to|talk to|let me talk to|${SET_MODEL})`;
+/** "Try" and "go with" choose among anything ("go with the cheapest"), so they are about the model only when one is named. */
+const LOOSE_VERB = '(?:try|go with)';
 const MODEL_TAIL = '(?: instead| again| from now on| for now| for this)?(?: please)?';
+/** Words that can hardly be about anything but the model: its name, or the word "model". */
 const MODEL = [
   // By name: "use haiku", "switch to the sonnet model". With "a" or "the" and no "model", a haiku,
   // a sonnet, a fable and an opus are things to write: "use a sonnet instead".
   re(`${MODEL_VERB}(?: claude)? (?<choice>${oneOf(MODEL_NAMES)})(?: model| one| version)?${MODEL_TAIL}`),
   re(`${MODEL_VERB} (?:the|a) (?<choice>${oneOf(MODEL_NAMES)}) (?:model|one|version)${MODEL_TAIL}`),
-  // By description, only when it plainly means a model: "use the fast one", not "use the quick version".
-  re(`${MODEL_VERB}(?: the| a)? (?<choice>${oneOf(MODEL_TRAITS)}) (?:model|one)${MODEL_TAIL}`),
+  // With the word "model": "use the fast model", "go with the usual model".
+  re(`(?:${MODEL_VERB}|${LOOSE_VERB})(?: claude| the| a| your)? (?<choice>${oneOf(MODEL_WORDS)}) model${MODEL_TAIL}`),
+  re(`${MODEL_VERB}(?: the| your)? (?<choice>default)(?: one)?${MODEL_TAIL}`),
+  // "Set the model to the fastest" has said "model" already.
+  re(`${SET_MODEL}(?: the| a| your)? (?<choice>${oneOf(MODEL_WORDS)})(?: model| one| version)?${MODEL_TAIL}`),
+];
+/**
+ * Words that would do as well for a pick among things Claude listed: "use the fast one", "use the
+ * cheapest", "go with opus". They choose the model, unless Claude has just asked something.
+ */
+const MODEL_VAGUE = [
+  re(`${MODEL_VERB}(?: the| a)? (?<choice>${oneOf(MODEL_TRAITS)}) one${MODEL_TAIL}`),
   // A superlative needs no noun: "use the fastest".
   re(`${MODEL_VERB} the (?<choice>smartest|fastest|quickest|cheapest|strongest|most capable)${MODEL_TAIL}`),
-  re(`${MODEL_VERB}(?: the| your)? (?<choice>default)(?: model| one)?${MODEL_TAIL}`),
-  re(`${MODEL_VERB}(?: the| your)? (?<choice>${oneOf(MODEL_DEFAULTS)}) (?:model|one)${MODEL_TAIL}`),
+  // Not "the regular one" or "the standard one": a coffee, a size, a plan.
+  re(`${MODEL_VERB}(?: the| your)? (?<choice>normal|usual) one${MODEL_TAIL}`),
+  re(`${LOOSE_VERB}(?: claude)? (?<choice>${oneOf(MODEL_NAMES)})${MODEL_TAIL}`),
 ];
 const MODEL_RESET = re('reset (?:the |your )?model');
 
@@ -304,7 +326,13 @@ function asSaid(raw: string, normalized: string, start: number, end: number): st
   const ceiling = end < map.at.length ? map.at[end]! : raw.length;
   const space = (i: number) => /\s/.test(raw[i]!);
   for (;;) {
+    const first = from;
     while (from > floor && !BREAKS.includes(raw[from - 1]!) && !space(from - 1)) from -= 1;
+    // Unless they are glued to the last word of the command: "a note...buy milk", "a note/buy milk".
+    if (from === floor && floor > 0) {
+      from = first;
+      break;
+    }
     // A whole word of such characters ("½ cup", "東京 trip") is part of the note too.
     let gap = from;
     while (gap > floor && space(gap - 1)) gap -= 1;
@@ -333,7 +361,7 @@ function labelFor(who: string | undefined): string {
   return '';
 }
 
-const LINK_WORD = keep(new RegExp(`^(?:${THAT}|to(?! do list\\b)|saying|of(?! course\\b))\\s+`, 'i'));
+const LINK_WORD = keep(new RegExp(`^(?:${THAT}|${TO}|saying|of(?! course\\b))\\s+`, 'i'));
 
 function tidyNote(text: string, label: string): string {
   // A link word left over from the command goes; "that is wrong", "to do list" and "of course" stay whole.
@@ -374,7 +402,7 @@ const SPOKEN_ADDRESS = keep(new RegExp(`^(?:(?:hey|hi|hello|ok|okay|yo) )?${CLAU
 /** "Ask Claude to read my messages": the same as saying it to the voice. */
 const ASK_LEAD = keep(new RegExp(`^ask ${CLAUDE} (?:to )?(?=\\S)`));
 /** Not the "uh" of "uh huh", which is a yes, nor the "just" of "just finished". */
-const FILLER_LEAD = keep(new RegExp(`^(?:ok|okay|um|uh(?! huh$)|er|erm|alexa|${JUST}|i said) (?=\\S)`));
+const FILLER_LEAD = keep(new RegExp(`^(?:ok|okay|um|uh(?! huh\\b)|er|erm|alexa|${JUST}|i said) (?=\\S)`));
 const PLEASE_LEAD = keep(/^please (?=\S)/);
 const CAN_YOU_LEAD = keep(/^(?:can|could|will|would) you (?:please )?(?=\S)/);
 const WISH_LEAD = keep(/^(?:(?:can|could) we (?:please )?|let's |lets |let us |you can |i(?:'d| would) like (?:you )?to |i want (?:you )?to |i need (?:you )?to )(?=\S)/);
@@ -389,6 +417,11 @@ const ANSWER_LEAD = /^(?:(?:ok|okay|um|uh|er|so|well|alexa|claude)[,.]? +){0,3}(
 const SELF_WISH = keep(/(?:^| )i(?:'d like| would like| want| need) to $/);
 /** Sayings that only look like a command. */
 const IDIOM = re('you can say that again');
+/**
+ * Asked while the bridge waits for an answer or for the words of a note, these ask how that works.
+ * At any other time they are for Claude ("what should I say" about a speech or a difficult talk).
+ */
+const UNSURE = re('(?:what (?:do|should|can|shall) i (?:say|do|answer)|how do i (?:answer|reply|respond))(?: now| here)?');
 
 const MAX_READINGS = 12;
 
@@ -443,6 +476,8 @@ function commandIn(reading: Reading, normalized: string, original: string): Comm
     const m = pattern.exec(text);
     if (m) return { type: 'read', again: Boolean(m.groups?.again) || /again$/.test(text) };
   }
+  const them = READ_THEM.exec(text);
+  if (them) return { type: 'read', again: Boolean(them.groups?.again), vague: true };
   // "I want to forget everything" is about the speaker. "Forget everything" is an order, and so is "I want you to".
   const wishful = text.startsWith('forget ') && SELF_WISH.test(normalized.slice(0, reading.start));
   if (!asksOnly && !wishful) for (const pattern of NEW) if (pattern.test(text)) return { type: 'new' };
@@ -452,6 +487,10 @@ function commandIn(reading: Reading, normalized: string, original: string): Comm
   for (const pattern of MODEL) {
     const choice = pattern.exec(text)?.groups?.choice;
     if (choice) return { type: 'model', choice: MODEL_WORDS[choice]! };
+  }
+  for (const pattern of MODEL_VAGUE) {
+    const choice = pattern.exec(text)?.groups?.choice;
+    if (choice) return { type: 'model', choice: MODEL_WORDS[choice]!, vague: true };
   }
 
   for (const pattern of NOTE_EMPTY) {
@@ -482,10 +521,13 @@ export function parseCommand(raw: string): Command {
   const original = String(raw ?? '').trim();
   const text = normalize(original);
   if (!text) return { type: 'chat', text: '' };
-  for (const reading of readings(text)) {
-    if (IDIOM.test(reading.text)) break;
-    const command = commandIn(reading, text, original);
-    if (command) return command;
+  const all = readings(text);
+  // A saying is no command, whatever stands around it: "you can say that again, please".
+  if (!all.some((reading) => IDIOM.test(reading.text))) {
+    for (const reading of all) {
+      const command = commandIn(reading, text, original);
+      if (command) return command;
+    }
   }
   return { type: 'chat', text: original.replace(ADDRESS_PREFIX, '') };
 }
@@ -498,6 +540,11 @@ export function isHardStop(raw: string): boolean {
 /** True when the user declines to answer a waiting question for now. */
 export function isSkip(raw: string): boolean {
   return readings(normalize(raw), true).some((reading) => SKIP.test(reading.text));
+}
+
+/** True for "what should I say?" and the like, with the same words around it that "help" may have ("okay", "please"). */
+export function isUnsure(raw: string): boolean {
+  return readings(normalize(raw)).some((reading) => UNSURE.test(reading.text));
 }
 
 /** The words after "my answer is", or null when the utterance does not start that way. */
@@ -521,6 +568,7 @@ export function warmCommands(): void {
       isHardStop(sample);
       isSkip(sample);
       isEmptyNote(sample);
+      isUnsure(sample);
       explicitAnswer(sample);
       modelChoice(sample);
     }

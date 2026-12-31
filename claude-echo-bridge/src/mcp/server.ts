@@ -214,7 +214,7 @@ export function buildServer(deps: Deps, request?: Request): McpServer {
           .describe(`Which Claude you are, e.g. "Claude Code" or "Cowork". Decides which addressed notes you collect. Defaults to "${sender}".`),
         include_collected: z.boolean().optional().describe('Also return notes that were already collected. Default false.'),
         peek: z.boolean().optional().describe('Look without marking the notes collected. Default false.'),
-        limit: z.number().int().min(1).max(50).optional().describe('How many notes at most, newest kept. Default 20.'),
+        limit: z.number().int().min(1).max(50).optional().describe('How many notes at most. New notes come before collected ones, and of each the newest are kept. Default 20.'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },

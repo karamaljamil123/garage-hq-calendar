@@ -64,7 +64,7 @@ describe('voice commands', () => {
     'read my messages', 'check my messages', 'any messages', 'do i have any new messages', 'messages', "what's new", 'anything new',
     'what are my messages', 'what did claude code say', 'what did i miss', 'play my new messages', 'read them',
   ])('"%s" reads waiting messages', (said) => {
-    expect(parseCommand(said)).toEqual({ type: 'read', again: false });
+    expect(parseCommand(said)).toMatchObject({ type: 'read', again: false });
   });
 
   it.each(['check for messages', 'check for new messages', 'read my messages please', 'could you read my messages please', 'claude read my messages', 'hey claude what\'s new', 'Clawed, any messages'])(
@@ -107,7 +107,7 @@ describe('voice commands', () => {
 
   it('"again" replays messages that were already read out', () => {
     expect(parseCommand('read my messages again')).toEqual({ type: 'read', again: true });
-    expect(parseCommand('read them again')).toEqual({ type: 'read', again: true });
+    expect(parseCommand('read them again')).toMatchObject({ type: 'read', again: true });
   });
 
   it.each([
@@ -189,7 +189,7 @@ describe('voice commands', () => {
     ['use opus please', 'opus'], ['talk to fable', 'fable'], ['use the default model', 'default'], ['use the default', 'default'],
     ['switch to the usual one', 'default'], ['use the fastest model', 'haiku'], ['change the model to sonnet', 'sonnet'],
   ])('"%s" picks a model', (said, choice) => {
-    expect(parseCommand(said)).toEqual({ type: 'model', choice });
+    expect(parseCommand(said)).toMatchObject({ type: 'model', choice });
   });
 
   it('maps spoken model words', () => {
@@ -449,12 +449,50 @@ describe('everyday phrases that only look like commands', () => {
       ['switch to the regular model', 'default'], ['use haiku from now on', 'haiku'], ['use haiku for this', 'haiku'], ['try opus', 'opus'], ['go with opus', 'opus'],
       ['use the fast one', 'haiku'], ['use the fastest', 'haiku'],
     ] as const) {
-      expect(parseCommand(said), said).toEqual({ type: 'model', choice });
+      expect(parseCommand(said), said).toMatchObject({ type: 'model', choice });
     }
+  });
+
+  it('takes "go with" and "try" for a model only when the model is named', () => {
+    for (const said of [
+      'go with the cheapest', "let's go with the middle one", 'go with the best one', 'try the cheaper one', 'go with the fastest', 'go with the standard one',
+      'can we go with the standard one', 'use the regular one', "i'd like to go with the middle one", 'try the fast one', 'go with the default',
+    ]) chat(said);
+    for (const [said, choice] of [
+      ['try opus', 'opus'], ['go with opus', 'opus'], ['go with the sonnet model', 'sonnet'], ['go with the fast model', 'haiku'], ['try the default model', 'default'],
+      ['switch to the regular model', 'default'], ['switch to the usual one', 'default'], ['use the normal one', 'default'],
+    ] as const) {
+      expect(parseCommand(said), said).toMatchObject({ type: 'model', choice });
+    }
+  });
+
+  it('says when no model was plainly named, so that the handler can tell a pick from a command', () => {
+    for (const said of ['use the fast one', 'use the fastest', 'use the best one', 'switch to the usual one', 'use the middle one', 'try opus', 'go with opus', "let's try sonnet"]) {
+      expect(parseCommand(said), said).toMatchObject({ type: 'model', vague: true });
+    }
+    for (const said of [
+      'use haiku', 'use the fast model', 'use the default', 'back to the default', 'switch to the haiku one', 'set the model to the fastest', 'reset the model', 'go with the opus model',
+    ]) {
+      expect(parseCommand(said), said).toMatchObject({ type: 'model' });
+      expect(parseCommand(said), said).not.toHaveProperty('vague');
+    }
+  });
+
+  it('switches on "set the model to ..." whatever the model is called there', () => {
+    for (const [said, choice] of [
+      ['set the model to normal', 'default'], ['change the model to normal', 'default'], ['switch models to the usual', 'default'], ['set the model to the sonnet', 'sonnet'],
+      ['change the model to a haiku', 'haiku'], ['set model to regular', 'default'], ['set the model to the fastest', 'haiku'], ['change the model to sonnet please', 'sonnet'],
+    ] as const) {
+      expect(parseCommand(said), said).toMatchObject({ type: 'model', choice });
+    }
+    chat('set the table to normal');
   });
 
   it('knows a saying from a command', () => {
     for (const said of ['you can say that again', 'just finished', 'just enough', 'just done']) chat(said);
+    for (const said of ['you can say that again please', 'okay you can say that again', 'you can say that again claude', 'uh huh please', 'uh huh thanks', 'uh huh claude']) chat(said);
+    expect(parseCommand('Claude, you can say that again')).toEqual({ type: 'chat', text: 'you can say that again' });
+    expect(parseCommand('say that again please')).toEqual({ type: 'repeat' });
     expect(type('just stop')).toBe('stop');
     expect(type('you can stop now')).toBe('stop');
     expect(type('say that again')).toBe('repeat');
@@ -501,10 +539,21 @@ describe('more ways of saying the commands', () => {
   it.each([
     'read my messages to me', 'read them to me', 'read them out', 'read my messages out loud', 'read my messages for me', 'my messages', 'check my inbox', 'inbox',
     "what's in my inbox", 'go ahead and read my messages', 'yes read them', 'yes please read my messages', 'read all of my messages', 'read them all',
-  ])('"%s" reads the messages', (said) => expect(parseCommand(said)).toEqual({ type: 'read', again: false }));
+  ])('"%s" reads the messages', (said) => expect(parseCommand(said)).toMatchObject({ type: 'read', again: false }));
 
   it('reads again however "again" is wrapped', () => {
-    for (const said of ['read them to me again', 'read my messages out loud again', 'yes read them again', 'read them once more', 'read them one more time']) expect(parseCommand(said), said).toEqual({ type: 'read', again: true });
+    for (const said of ['read them to me again', 'read my messages out loud again', 'yes read them again', 'read them once more', 'read them one more time']) {
+      expect(parseCommand(said), said).toMatchObject({ type: 'read', again: true });
+    }
+  });
+
+  it('says when "read them" does not name the messages, so that the handler can tell what "them" is', () => {
+    for (const said of ['read them', 'yes read them', 'read them to me', 'sure read those out', 'read them again', 'play them', 'read them all']) {
+      expect(parseCommand(said), said).toMatchObject({ type: 'read', vague: true });
+    }
+    for (const said of ['read my messages', 'yes read my messages', 'read the messages', 'read that message', 'any messages', 'read the messages again']) {
+      expect(parseCommand(said), said).not.toHaveProperty('vague');
+    }
   });
 
   it.each(['stop stop', 'stop stop stop', 'no stop', 'no no stop', "that's all for today", "that's all i need", 'i have to go', 'gotta go', 'can we stop for today'])('"%s" ends the session', (said) =>
@@ -552,6 +601,37 @@ describe('the words of a note', () => {
     expect(parseCommand('take a note - 5 degrees')).toEqual(note('5 degrees'));
     expect(parseCommand('take a note… well, buy milk')).toEqual(note('Well, buy milk'));
     expect(parseCommand(`take a note buy milk${' -'.repeat(3000)}`)).toEqual(note('Buy milk'));
+  });
+
+  it('keeps a question for another Claude a question', () => {
+    expect(parseCommand('ask claude code if the tests pass')).toEqual(note('For Claude Code: If the tests pass'));
+    expect(parseCommand('ask cowork whether the build is green')).toEqual(note('For Cowork: Whether the build is green'));
+    expect(parseCommand('ask Claude Code if PR #45 is merged')).toEqual(note('For Claude Code: If PR #45 is merged'));
+    expect(parseCommand('ask claude code to run the tests')).toEqual(note('For Claude Code: Run the tests'));
+  });
+
+  it('leaves alone what is glued to the last word of the command', () => {
+    expect(parseCommand('tell Claude Code to-do list is done')).toEqual(note('For Claude Code: To-do list is done'));
+    expect(parseCommand('tell claude code to do list is done')).toEqual(note('For Claude Code: To do list is done'));
+    expect(parseCommand('tell Claude Code to-do the dishes')).toEqual(note('For Claude Code: Do the dishes'));
+    expect(parseCommand('take a note...buy milk')).toEqual(note('Buy milk'));
+    expect(parseCommand('take a note/buy milk')).toEqual(note('Buy milk'));
+    expect(parseCommand('take a note.buy milk')).toEqual(note('Buy milk'));
+    expect(parseCommand('take a note—buy milk')).toEqual(note('Buy milk'));
+  });
+
+  it('keeps "that" before any helping verb, and with a curly apostrophe', () => {
+    expect(parseCommand('tell claude code that isn’t right')).toEqual(note('For Claude Code: That isn’t right'));
+    expect(parseCommand("tell claude code that isn't right")).toEqual(note("For Claude Code: That isn't right"));
+    expect(parseCommand('take a note that isn’t right')).toEqual(note('That isn’t right'));
+    expect(parseCommand('tell claude code that might work')).toEqual(note('For Claude Code: That might work'));
+    expect(parseCommand('tell claude code that must be fixed')).toEqual(note('For Claude Code: That must be fixed'));
+    expect(parseCommand("tell claude code that wouldn't work")).toEqual(note("For Claude Code: That wouldn't work"));
+    expect(parseCommand("tell claude code that shouldn't happen")).toEqual(note("For Claude Code: That shouldn't happen"));
+    expect(parseCommand("tell claude code that don't work")).toEqual(note("For Claude Code: That don't work"));
+    expect(parseCommand('note that won’t work')).toEqual(note('That won’t work'));
+    expect(parseCommand('note that the gate is open')).toEqual(note('The gate is open'));
+    expect(parseCommand('tell my claudes that do not disturb is on')).toEqual(note('Do not disturb is on'));
   });
 
   it('keeps "of course", "that is ..." and "to do list" whole', () => {

@@ -117,6 +117,28 @@ describe('bridge store', () => {
     expect(await store.countUnreadNotes()).toBe(0);
   });
 
+  it('shows new notes before collected ones when older notes are asked for too', async () => {
+    const { store } = makeStore();
+    for (let i = 1; i <= 22; i += 1) await store.addNote(`thing number ${i}`);
+    await store.takeNotes({ reader: 'Claude', limit: 60 });
+    await store.addNote('For Cowork: draft the email');
+    await store.addNote('For Claude Code: rerun the tests');
+    const leave = ['For Claude Code: ', 'For Cowork: '];
+    const all = await store.takeNotes({ includeRead: true, peek: true, reader: 'Claude', leave, limit: 20 });
+    expect(all.map((n) => n.text)).toEqual([...Array.from({ length: 18 }, (_, i) => `thing number ${i + 5}`), 'For Cowork: draft the email', 'For Claude Code: rerun the tests']);
+    const forCode = await store.takeNotes({ includeRead: true, peek: true, reader: 'Claude Code', leave: ['For Cowork: '], limit: 20 });
+    expect(forCode.slice(-2).map((n) => n.text)).toEqual(['For Cowork: draft the email', 'For Claude Code: rerun the tests']);
+    expect(forCode).toHaveLength(20);
+    // A note that is still new for the caller comes before a newer one that was collected already.
+    const tight = makeStore().store;
+    await tight.addNote('For Cowork: draft the summary');
+    await tight.addNote('buy milk');
+    // Claude Code collects "buy milk" and leaves the other one new for Cowork.
+    expect((await tight.takeNotes({ reader: 'Claude Code', leave: ['For Cowork: '] })).map((n) => n.text)).toEqual(['For Cowork: draft the summary', 'buy milk']);
+    expect(await tight.countUnreadNotes()).toBe(1);
+    expect((await tight.takeNotes({ includeRead: true, peek: true, reader: 'Cowork', leave: ['For Claude Code: '], limit: 1 })).map((n) => n.text)).toEqual(['For Cowork: draft the summary']);
+  });
+
   it('shows a caller its own new notes before the ones kept for somebody else', async () => {
     const { store } = makeStore();
     await store.addNote('order brake fluid');

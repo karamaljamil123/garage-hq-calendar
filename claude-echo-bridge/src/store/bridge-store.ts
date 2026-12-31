@@ -179,14 +179,20 @@ export class BridgeStore implements BridgeStoreApi {
   ): Promise<InboxNote[]> {
     const all = await this.inbox();
     const limit = Math.max(1, Math.min(opts.limit ?? 20, LIMITS.inbox));
+    const unread = (n: InboxNote) => n.readAt === undefined;
     // A note addressed to another Claude stays new for that Claude.
-    const kept = (n: InboxNote) => n.readAt === undefined && (opts.leave?.some((prefix) => n.text.startsWith(prefix)) ?? false);
-    const pool = opts.includeRead ? all : all.filter((n) => n.readAt === undefined);
-    // The caller's own notes first: the ones it has to leave must not crowd them out of the list.
-    const own = pool.filter((n) => !kept(n)).slice(-limit);
-    const room = limit - own.length;
-    const others = room > 0 ? pool.filter(kept).slice(-room) : [];
-    const picked = pool.filter((n) => own.includes(n) || others.includes(n));
+    const kept = (n: InboxNote) => unread(n) && (opts.leave?.some((prefix) => n.text.startsWith(prefix)) ?? false);
+    // The caller's own new notes first, then the ones it has to leave for another Claude, then, when
+    // older ones are asked for, the newest of those: no kind crowds an earlier one out of the list.
+    const chosen = new Set<InboxNote>();
+    const take = (notes: InboxNote[]) => {
+      const room = limit - chosen.size;
+      if (room > 0) for (const n of notes.slice(-room)) chosen.add(n);
+    };
+    take(all.filter((n) => unread(n) && !kept(n)));
+    take(all.filter(kept));
+    if (opts.includeRead) take(all.filter((n) => !unread(n)));
+    const picked = all.filter((n) => chosen.has(n));
     // Copy before mutating so callers see the state as it was when they asked (unread stays visible as unread).
     const result = picked.map((n) => ({ ...n }));
     if (!opts.peek) {

@@ -163,7 +163,7 @@ describe('questions from Claude sessions', () => {
   it('explains how to answer instead of passing "what should I say" on as the answer', async () => {
     const { s, q } = await withQuestion();
     await s.open();
-    for (const words of ['what should i say', 'What do I say?', 'how do i answer', 'what can i do now', 'how do I reply']) {
+    for (const words of ['what should i say', 'What do I say?', 'how do i answer', 'what can i do now', 'how do I reply', 'okay what do i say', 'what should i say please', 'um what should i say', 'what do i say claude']) {
       const helped = await s.say(words);
       expect(helped.speech, words).toMatch(/^Just say your answer for Claude Code, or say skip\./);
       expect(helped.attributes.awaiting, words).toEqual({ kind: 'answer', id: q.id });
@@ -356,6 +356,63 @@ describe('talking to Claude', () => {
     // The answer was a statement, so now "no" means goodbye.
     expect((await s.intent('AMAZON.NoIntent')).ended).toBe(true);
     expect(s.deps.brainCalls).toHaveLength(2);
+  });
+
+  it('still takes "no" as an answer for Claude after an aside', async () => {
+    type S = ReturnType<typeof session>;
+    for (const aside of [(s: S) => s.say('what was that'), (s: S) => s.say('help'), (s: S) => s.say('status'), (s: S) => s.intent('AMAZON.RepeatIntent'), (s: S) => s.intent('ChatIntent', {})]) {
+      const s = session(brainSaying('Sure. Do you want the long version?', 'Short it is.'));
+      expect((await s.say('tell me about bread')).attributes.asked).toBe(true);
+      expect((await aside(s)).attributes.asked).toBe(true);
+      const no = await s.say('no');
+      expect(no.ended).toBe(false);
+      expect(no.speech).toBe('Short it is.');
+      expect(s.deps.brainCalls[1]!.text).toBe('No');
+    }
+  });
+
+  it('takes a pick by description as an answer after Claude asked, and a model by name as a command', async () => {
+    for (const words of ['go with the cheapest', 'use the cheapest', 'use the middle one', 'use the fast one', 'switch to the usual one']) {
+      const s = session(brainSaying('I found three flights. Which one should I look at?', 'Looking at that one.'));
+      await s.say('find me a flight to lisbon');
+      expect((await s.say(words)).speech, words).toBe('Looking at that one.');
+      expect((await s.deps.store.latestConversation())?.model, words).toBeUndefined();
+    }
+    // However Alexa passes the words on: its own model intent says "use the fast one" too.
+    const viaIntent = session(brainSaying('I found three flights. Which one should I look at?', 'Looking at that one.'));
+    await viaIntent.say('find me a flight to lisbon');
+    expect((await viaIntent.intent('SetModelIntent', { model: 'the fast one' })).speech).toBe('Looking at that one.');
+    expect(viaIntent.deps.brainCalls[1]!.text).toBe('Use the fast one');
+    expect((await viaIntent.intent('SetModelIntent', { model: 'the fast one' })).speech).toMatch(/Haiku/);
+    const s = session(brainSaying('Which one should I look at?'));
+    await s.say('find me a flight');
+    expect((await s.say('use haiku')).speech).toMatch(/Haiku/);
+    expect((await s.deps.store.latestConversation())?.model).toBe('claude-haiku-5-5');
+    for (const words of ['use the fast model', 'use the default', 'set the model to the fastest']) {
+      const named = session(brainSaying('Which one should I look at?'));
+      await named.say('find me a flight');
+      expect((await named.say(words)).speech, words).toMatch(/^Okay, I'll use Claude /);
+    }
+    // With nothing asked, a description is still a way to choose the model.
+    const plain = session();
+    expect((await plain.say('use the fast one')).speech).toMatch(/Haiku/);
+  });
+
+  it('hears "yes read them" after Claude offered to read something as an answer for Claude', async () => {
+    for (const words of ['yes read them', 'read them', 'sure read them out', 'read those to me']) {
+      const s = session(brainSaying('I wrote three limericks. Shall I read them?', 'There once was a cat.'));
+      await s.deps.store.addMessage({ text: 'Tests are green.', from: 'Claude Code' });
+      await s.say('write three limericks about my cat');
+      expect((await s.say(words)).speech, words).toBe('There once was a cat.');
+    }
+    // Naming the messages always reads them, and so does "read them" when Claude asked nothing.
+    const s = session(brainSaying('I wrote three limericks. Shall I read them?'));
+    await s.deps.store.addMessage({ text: 'Tests are green.', from: 'Claude Code' });
+    await s.say('write three limericks about my cat');
+    expect((await s.say('yes read my messages')).speech).toMatch(/^Message from Claude Code/);
+    const plain = session();
+    await plain.deps.store.addMessage({ text: 'Tests are green.', from: 'Claude Code' });
+    expect((await plain.say('read them')).speech).toMatch(/^Message from Claude Code/);
   });
 
   it('ends on stop words and thanks, but not on questions that contain them', async () => {
@@ -557,7 +614,7 @@ describe('taking up what the Echo just offered', () => {
   });
 
   it('takes "uh huh", "mm hmm" and "of course" as yes to what was offered', async () => {
-    for (const words of ['uh huh', 'Uh-huh', 'mm hmm', 'Mm-hmm.', 'mhm', 'of course', 'please do']) {
+    for (const words of ['uh huh', 'Uh-huh', 'mm hmm', 'Mm-hmm.', 'mhm', 'of course', 'please do', 'uh huh please', 'yes claude', 'sure please']) {
       const s = session(brainSaying(longAnswer));
       await s.say('tell me everything about bread');
       const next = await s.say(words);
@@ -675,6 +732,64 @@ describe('taking up what the Echo just offered', () => {
     expect(repeated.attributes.offer).toBe('continue');
     expect((await fresh.say('yes')).speech.startsWith('This is one sentence of a long answer')).toBe(true);
     expect(fresh.deps.brainCalls).toHaveLength(1);
+  });
+
+  it('does not invite "continue" on a repeat when the last words carried the hint about waiting messages', async () => {
+    const hint = 'By the way, you have a message waiting. Say read my messages.';
+    const s = session(brainSaying(longAnswer));
+    await s.deps.store.addMessage({ text: 'Tests are green.', from: 'Claude Code' });
+    const first = await s.intent('LeadTellMeIntent', { query: 'everything about bread' }, { attributes: {}, newSession: true });
+    expect(first.speech.endsWith(`Say continue for more. ${hint}`)).toBe(true);
+    expect(first.attributes.offer).toBe('continue');
+    // Asked again in the same session, it is said as it was: once, with the hint, and "continue" still means the answer.
+    const same = await s.say('what was that');
+    expect(same.speech).toBe(first.speech);
+    expect(same.attributes.offer).toBe('continue');
+    // On a later one-shot request the hint is worked out afresh, and "continue" goes on with the answer, not the messages.
+    s.deps.tick(5 * 60_000);
+    const soon = await s.intent('AMAZON.RepeatIntent', {}, { attributes: {}, newSession: true });
+    expect(soon.speech).toBe(first.speech);
+    expect(soon.attributes.offer).toBe('continue');
+    expect((await s.say('continue')).speech.startsWith('This is one sentence of a long answer')).toBe(true);
+    expect(s.deps.brainCalls).toHaveLength(1);
+    // Half an hour later the rest is gone, and the repeat no longer promises it.
+    const late = session(brainSaying(longAnswer));
+    await late.deps.store.addMessage({ text: 'Tests are green.', from: 'Claude Code' });
+    await late.intent('LeadTellMeIntent', { query: 'everything about bread' }, { attributes: {}, newSession: true });
+    late.deps.tick(31 * 60_000);
+    const repeated = await late.intent('AMAZON.RepeatIntent', {}, { attributes: {}, newSession: true });
+    expect(repeated.speech.startsWith('This is one sentence of a long answer')).toBe(true);
+    expect(repeated.speech).not.toMatch(/Say continue/);
+    expect(repeated.speech.match(/By the way/g)).toHaveLength(1);
+    // With no more of the answer to offer, the message that waits is what "yes" now means.
+    expect(repeated.attributes.offer).toBe('read');
+    expect((await late.say('yes')).speech).toMatch(/^Message from Claude Code/);
+  });
+
+  it('repeats the hint about waiting messages with a short answer, and "yes" still reads them', async () => {
+    const s = session();
+    await s.deps.store.addMessage({ text: 'Tests are green.', from: 'Claude Code' });
+    const first = await s.intent('LeadWhatIntent', { query: 'is two plus two' }, { attributes: {}, newSession: true });
+    expect(first.speech).toBe('You said: What is two plus two By the way, you have a message waiting. Say read my messages.');
+    const again = await s.say('what was that');
+    expect(again.speech).toBe(first.speech);
+    expect((await s.say('yes')).speech).toMatch(/^Message from Claude Code/);
+  });
+
+  it('does not say "still working" again once that answer is gone', async () => {
+    const never = new Promise<VoiceOutcome>(() => undefined);
+    const s = session({ brain: { reply: async () => ({ spoken: '', complete: false, rest: never }) } });
+    const first = await s.send(say('tell me everything about bread'), { settle: false });
+    expect(first.speech).toBe("I'm still working on that. Say continue in a moment.");
+    // While it is being written, a repeat says the same and "continue" is still offered.
+    const during = await s.send(intent('AMAZON.RepeatIntent'), { settle: false });
+    expect(during.speech).toBe(first.speech);
+    expect(during.attributes.offer).toBe('continue');
+    // The answer never arrives (the platform stopped the work). Later the repeat does not promise it.
+    s.deps.tick(31 * 60_000);
+    const later = await s.send(intent('AMAZON.RepeatIntent', {}, { newSession: true }), { settle: false });
+    expect(later.speech).toBe('Sorry, I no longer have that answer. Please ask again.');
+    expect(later.attributes.offer).toBeUndefined();
   });
 
   it('plays the newest messages again and promises no more than it can play', async () => {
@@ -868,7 +983,7 @@ describe('a note said in two parts, when the user is unsure', () => {
   it('explains what to do instead of noting "what should I say"', async () => {
     const s = session();
     await s.say('leave a note for cowork');
-    for (const words of ['what should i say', 'what do i say now', 'What can I do?']) {
+    for (const words of ['what should i say', 'what do i say now', 'What can I do?', 'okay what should i say', 'what should i say please']) {
       const helped = await s.say(words);
       expect(helped.speech, words).toBe('Say what the note should say and I will pass it on, or say stop to leave it.');
       expect(helped.attributes.awaiting, words).toEqual({ kind: 'note', label: 'For Cowork: ' });
