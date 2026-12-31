@@ -8,7 +8,7 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "wrangler types && tsc --noEmit",
     "alexa:model": "node alexa/build-model.mjs",
     "e2e": "node test/e2e/run.mjs"
   },

@@ -5,8 +5,14 @@ import { ago } from '../util';
 /** Shorter tokens are refused: the token is the only thing protecting the connector and the API. */
 export const MIN_TOKEN_CHARS = 16;
 
+/** The token is also part of web addresses (/mcp/<token>, /app/<token>), so only characters that survive there are accepted. */
+const TOKEN_SHAPE = /^[A-Za-z0-9._~-]+$/;
+
+export const TOKEN_RULE = `at least ${MIN_TOKEN_CHARS} characters, using only letters, digits, - and _`;
+
 export function tokenConfigured(env: Env): boolean {
-  return (env.BRIDGE_TOKEN ?? '').trim().length >= MIN_TOKEN_CHARS;
+  const token = (env.BRIDGE_TOKEN ?? '').trim();
+  return token.length >= MIN_TOKEN_CHARS && TOKEN_SHAPE.test(token);
 }
 
 export async function buildStatus(deps: Deps): Promise<StatusSnapshot> {

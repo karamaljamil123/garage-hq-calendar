@@ -2,10 +2,7 @@
   "mcpServers": {
     "echo-bridge": {
       "type": "http",
-      "url": "${user_config.bridge_url}/mcp",
-      "headers": {
-        "Authorization": "Bearer ${user_config.bridge_token}"
-      }
+      "url": "${user_config.bridge_url}/mcp/${user_config.bridge_token}"
     }
   }
 }

@@ -9,13 +9,13 @@
     "bridge_url": {
       "type": "string",
       "title": "Bridge address",
-      "description": "Where your Claude Echo Bridge runs, for example https://claude-echo-bridge.your-name.workers.dev (no slash at the end).",
+      "description": "Where your Claude Echo Bridge runs, for example https://claude-echo-bridge.your-name.workers.dev",
       "required": true
     },
     "bridge_token": {
       "type": "string",
       "title": "Bridge token",
-      "description": "The BRIDGE_TOKEN secret you chose when you deployed the bridge.",
+      "description": "The BRIDGE_TOKEN secret you chose when you set up the bridge.",
       "required": true,
       "sensitive": true
     },

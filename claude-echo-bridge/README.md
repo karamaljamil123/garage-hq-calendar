@@ -1,0 +1,313 @@
+# Claude Echo Bridge
+
+A private two-way link between your Amazon Echo and all of your Claude sessions.
+
+- **Talk to Claude through the Echo.** "Alexa, open Claude Bridge", then just talk. Claude answers out loud and remembers the conversation next time.
+- **Any Claude can reach you out loud.** In a Claude app, Cowork or Claude Code, say "tell me on the Echo when you're done" or "ask me on the Echo which one I want". The message is read out on the Echo, and a spoken answer goes back to the Claude that asked.
+- **Leave voice notes for your Claudes.** "Alexa, tell Claude Bridge to take a note: check the invoice totals." The next Claude session that looks picks it up.
+- **Hear from Claude Code.** An optional plugin announces when a session finishes or is waiting for your approval.
+
+```
+   Echo ── "Alexa, open Claude Bridge" ──► Alexa ──► ┌──────────────────────┐ ──► Claude API (spoken answers)
+                                                     │  Claude Echo Bridge  │
+   Claude apps · Cowork · Claude Code ─ connector ─► │  (your own, on       │ ──► optional: speak at once
+   scripts ─ HTTP API ─────────────────────────────► │   Cloudflare, free)  │     (Voice Monkey / Alexa notifications)
+                                                     └──────────────────────┘
+```
+
+It is one small service that you run yourself on Cloudflare's free plan, plus a private Alexa skill that only works on Echo devices signed in to your own Amazon account. The skill is never published. How it works and why it is built this way: [docs/design.md](docs/design.md).
+
+## What you need
+
+| | |
+| --- | --- |
+| An Amazon Echo | Any model, and the Amazon account it is registered to. |
+| A Cloudflare account | Free. This is where the bridge runs. |
+| A Claude account | To add the bridge as a connector. Custom connectors may depend on your plan. |
+| A Claude API key (optional) | Only for live spoken answers. It comes from the [Claude Console](https://platform.claude.com), is billed per use, and is separate from a Claude subscription. Without it, messages, questions and voice notes still work. |
+
+Setup takes about twenty minutes and has three parts: put the bridge online, create the Alexa skill, connect your Claudes.
+
+## 1. Put the bridge online
+
+You choose one secret, the **bridge token**. It is the password for everything on the Claude side, and it becomes part of web addresses, so use **only letters, digits, `-` and `_`, at least 16 characters** (32 or more is better). Keep it somewhere safe.
+
+### Route A: in a browser, no computer needed
+
+1. In the [Cloudflare dashboard](https://dash.cloudflare.com), open **Workers & Pages** and select **Create application**, then **GitHub**. Sign in to GitHub when asked and pick the repository that contains this folder.
+2. In the project settings:
+   - Name: `claude-echo-bridge` (it has to match the name in `wrangler.jsonc`)
+   - Branch: the branch that contains this folder
+   - Root directory: `claude-echo-bridge`
+   - Build command: leave empty
+   - Deploy command: `npx wrangler deploy`
+3. Select **Save and Deploy**. When it finishes, Cloudflare shows your bridge's address, like `https://claude-echo-bridge.YOUR-NAME.workers.dev`.
+4. Open the new Worker, then **Settings**. Under **Variables and Secrets** select **Add**, choose the type **Secret**, name it `BRIDGE_TOKEN`, paste your token and select **Deploy**.
+5. For spoken answers, add a second secret the same way: `ANTHROPIC_API_KEY`.
+
+### Route B: from a terminal
+
+You need Node.js 20 or newer.
+
+```bash
+cd claude-echo-bridge
+npm install
+npx wrangler login
+npx wrangler deploy          # prints your bridge's address
+
+# a good random token:
+node -e "console.log(require('node:crypto').randomBytes(24).toString('base64url'))"
+
+npx wrangler secret put BRIDGE_TOKEN        # paste the token
+npx wrangler secret put ANTHROPIC_API_KEY   # optional: live spoken answers
+```
+
+### Check it
+
+Open `https://YOUR-BRIDGE/app/YOUR-TOKEN` in a browser. That is your dashboard. It shows what is connected, everything that passed through, and the exact addresses for the next two steps.
+
+Never put the bridge's address together with its token, or any key, in a file in a repository.
+
+## 2. Create the Alexa skill
+
+1. Go to the [Alexa developer console](https://developer.amazon.com/alexa/console/ask) and sign in with **the same Amazon account your Echo uses**. A developer account is free.
+2. **Create Skill**. Name it `Claude Bridge`. For the language, pick the one your Echo is set to (Alexa app → Devices → your Echo → Settings → Language).
+3. Choose **Other** → **Custom** model → **Provision your own** hosting → **Start from Scratch**.
+4. In the left menu open **Interaction Model → JSON Editor**. Replace everything there with the contents of the file for your language from [`alexa/models/`](alexa/models/) (`en-US.json`, `en-GB.json`, `en-CA.json`, `en-AU.json` or `en-IN.json`). Save, then **Build skill**.
+5. In the left menu open **Endpoint**. Choose **HTTPS**. As the default region enter `https://YOUR-BRIDGE/alexa`. In the certificate box below it choose **"My development endpoint is a sub-domain of a domain that has a wildcard certificate from a certificate authority"**. Save.
+6. Open the **Test** tab and switch testing from **Off** to **Development**.
+7. Say **"Alexa, open Claude Bridge"**.
+
+The first time the skill calls, the bridge remembers which skill it is and refuses every other skill from then on. The console's labels change now and then; the things that matter are the model file, the endpoint ending in `/alexa`, the wildcard certificate option, and testing set to Development.
+
+If your Echo uses a language that is not the skill's primary one, add it under the language menu → **Language settings**, then paste and build the matching model file for it too.
+
+## 3. Connect your Claudes
+
+**Claude apps (web, desktop, phone) and Cowork.** Open [claude.ai/customize/connectors](https://claude.ai/customize/connectors), add a custom connector, name it `Echo Bridge` and paste the connector address from your dashboard:
+
+```
+https://YOUR-BRIDGE/mcp/YOUR-TOKEN
+```
+
+The address contains your token, so treat it like a password. Connectors belong to your account, so adding it once covers every app you are signed in to.
+
+**Claude Code.** When Claude Code is signed in with your Claude account, it picks up that connector by itself (check with `/mcp`). If yours is not, add it directly:
+
+```bash
+claude mcp add --transport http --scope user echo-bridge https://YOUR-BRIDGE/mcp \
+  --header "Authorization: Bearer YOUR-TOKEN"
+```
+
+For spoken notices when a Claude Code session finishes or needs you, also install the plugin: see [Claude Code plugin](#claude-code-plugin).
+
+## Try it
+
+1. In any Claude: *"Use Echo Bridge to tell me the kettle has boiled."*
+2. At the Echo: *"Alexa, open Claude Bridge."* It reads the message, then waits for you.
+3. Ask it something: *"What's a good name for a garage band?"*
+4. Leave a note: *"Take a note: order more brake fluid."* Then in any Claude: *"Check my Echo notes."*
+5. In any Claude: *"Ask me on the Echo whether I want the long or the short version, and wait for my answer."* Open the skill, answer out loud, and watch the answer arrive.
+
+## What you can say
+
+Start with "Alexa, open Claude Bridge". After that the microphone stays open and you can just talk. Many requests also work in one breath: "Alexa, ask Claude Bridge what …" or "Alexa, tell Claude Bridge to take a note …".
+
+| Say | What happens |
+| --- | --- |
+| anything else | Claude answers. |
+| "read my messages", "any messages?" | Reads what your Claudes left. Add "again" to hear the last ones once more. |
+| "take a note …", "remember …", "tell my Claudes …" | Leaves a voice note for your Claude sessions. |
+| "tell Claude Code to …", "tell Cowork to …" | Leaves a note addressed to that one. |
+| "continue", "go on" | Plays the rest of a long answer. |
+| "repeat" | Says the last thing again. |
+| "skip", "later" | Leaves a waiting question unanswered. |
+| "new conversation", "start over" | Forgets the conversation so far. |
+| "use haiku", "use sonnet", "use opus", "use fable" | Switches the model. "Use the default" switches back. |
+| "status" | Says whether the bridge is connected and which model it is using. |
+| "help" | Lists these. |
+| "stop", "goodbye", "that's all" | Ends the session. |
+
+Alexa gives a skill about eight seconds to respond. When an answer takes longer, the bridge speaks the part that is ready and says "say continue to hear the rest".
+
+## What your Claudes can do
+
+The connector gives every Claude session these tools:
+
+| Tool | Use |
+| --- | --- |
+| `echo_say` | Leave a spoken message. Options: `urgent`, `replace_key` (a newer update replaces an unheard older one), `expires_in_minutes` (drop it if not heard in time). |
+| `echo_ask` | Ask a question and collect the spoken answer. |
+| `echo_get_answer` | Check for the answer to an earlier question. |
+| `echo_inbox` | Collect the voice notes you left. |
+| `echo_conversation` | See what you last talked about with the voice Claude. |
+| `echo_cancel` | Withdraw a message or question that has not been heard yet. |
+| `echo_status` | Whether the Echo is connected and what is waiting. |
+
+A skill cannot make an Echo start talking, so messages wait until you open the skill, unless you add one of the two options under [Speaking without being asked](#speaking-without-being-asked).
+
+## Settings
+
+All settings are Worker secrets. Add or change one with `npx wrangler secret put NAME`, or in the Cloudflare dashboard under the Worker's **Settings → Variables and Secrets**. Remove one with `npx wrangler secret delete NAME`.
+
+| Name | What it does |
+| --- | --- |
+| `BRIDGE_TOKEN` | Required. The password for the connector, the API and the dashboard. Letters, digits, `-` and `_`, 16 or more. |
+| `ANTHROPIC_API_KEY` | Turns on live spoken answers. |
+| `CLAUDE_MODEL` | The model for spoken answers: `opus` (default, Claude Opus 5.6), `sonnet`, `haiku`, `fable`, or a full model id. |
+| `CLAUDE_EFFORT` | `low` (default, quickest), `medium` or `high`. |
+| `WEB_SEARCH` | `on` lets Claude search the web for spoken answers. Answers get slower and cost more. |
+| `VOICE_INSTRUCTIONS` | A few sentences about you for the voice Claude, for example where you live and which units you use. |
+| `ALEXA_SKILL_ID` | Pins the bridge to one skill id (`amzn1.ask.skill…`, shown in the developer console) instead of pairing with the first skill that calls. |
+| `VOICEMONKEY_TOKEN`, `VOICEMONKEY_DEVICE` | Speak messages at once through Voice Monkey. |
+| `ALEXA_CLIENT_ID`, `ALEXA_CLIENT_SECRET` | Ring the Echo through Alexa notifications. |
+
+Notes on the model:
+
+- Claude Opus 5.6 needs an API organization with 30-day data retention. If yours uses zero data retention, set `CLAUDE_MODEL` to `claude-opus-5-5`.
+- If a model declines a request on safety grounds, the API may answer with a substitute model instead (server-side fallback is switched on for the models that support it).
+
+## Speaking without being asked
+
+By default a message waits until you say "Alexa, open Claude Bridge". Two optional add-ons change that. Each tool result tells Claude how its message was delivered.
+
+**Voice Monkey: the Echo speaks the message at once.** [Voice Monkey](https://voicemonkey.io) is a separate service with its own Alexa skill. Create an account there, enable its skill, create a speaker device for your Echo, and copy your API token and the device id. Then set `VOICEMONKEY_TOKEN` and `VOICEMONKEY_DEVICE` on the bridge. Check its current plans: announcements may need a paid tier. Messages you send this way pass through Voice Monkey's servers.
+
+**Alexa notifications: the Echo chimes and shows a light.** Amazon's own channel. It cannot speak the text; it tells you a message from Claude is waiting, and you hear it when you open the skill. This one is for the patient: the developer console has no screen for it, so it needs Amazon's command-line tool, and it has not been tried against Amazon yet.
+
+1. Install the [ASK CLI](https://developer.amazon.com/en-US/docs/alexa/smapi/quick-start-alexa-skills-kit-command-line-interface.html) (`npm install -g ask-cli`, then `ask configure`) and download your skill's manifest:
+   ```bash
+   ask smapi get-skill-manifest -s YOUR-SKILL-ID -g development > skill.json
+   ```
+2. In `skill.json`, add these two entries inside `"manifest"`, with your bridge's address:
+   ```json
+   "permissions": [{ "name": "alexa::devices:all:notifications:write" }],
+   "events": {
+     "endpoint": { "uri": "https://YOUR-BRIDGE/alexa", "sslCertificateType": "Wildcard" },
+     "publications": [{ "eventName": "AMAZON.MessageAlert.Activated" }],
+     "subscriptions": [{ "eventName": "SKILL_PROACTIVE_SUBSCRIPTION_CHANGED" }]
+   }
+   ```
+3. Upload it and read the skill's messaging credentials:
+   ```bash
+   ask smapi update-skill-manifest -s YOUR-SKILL-ID -g development --manifest "$(cat skill.json)"
+   ask smapi get-skill-credentials -s YOUR-SKILL-ID     # prints the client id and client secret
+   ```
+4. Set `ALEXA_CLIENT_ID` and `ALEXA_CLIENT_SECRET` on the bridge.
+5. In the Alexa app, open the skill's settings and allow notifications, then open the skill once on the Echo.
+
+If you would rather create the whole skill from files instead of the console, `node alexa/build-model.mjs --package --proactive --endpoint https://YOUR-BRIDGE/alexa --out ~/claude-bridge-skill` writes a complete skill package. Keep it outside any repository, since it contains your bridge's address.
+
+## Claude Code plugin
+
+The plugin in [`integrations/claude-code`](integrations/claude-code) adds three things to Claude Code:
+
+- the connector (the same one as above, so it is not added twice),
+- spoken notices: "Claude Code finished in *project*. …" and "Claude Code needs your approval in *project*",
+- a skill that teaches Claude how to write for a speaker and when to use each tool.
+
+Install it from a checkout of this repository:
+
+```bash
+claude plugin marketplace add ./claude-echo-bridge/integrations
+claude plugin install echo-bridge@claude-echo-bridge
+```
+
+It asks for your bridge's address (no slash at the end), your bridge token, and which events to announce (`notification,stop` by default; `none` turns notices off). The token is kept in Claude Code's credential store.
+
+Notices keep only the latest state of each session and expire after twelve hours unheard, so you never hear "needs your approval" for something that has long since finished. They are sent with `curl`, which must be installed; while a notice is being sent, the token is briefly visible to other programs on your own machine in the process list.
+
+Without the plugin, the same notices work as plain HTTP hooks in `~/.claude/settings.json`, with the token in an environment variable:
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      { "hooks": [{ "type": "http", "url": "https://YOUR-BRIDGE/hook", "timeout": 10,
+                    "headers": { "Authorization": "Bearer $ECHO_BRIDGE_TOKEN" }, "allowedEnvVars": ["ECHO_BRIDGE_TOKEN"] }] }
+    ],
+    "Notification": [
+      { "hooks": [{ "type": "http", "url": "https://YOUR-BRIDGE/hook", "timeout": 10,
+                    "headers": { "Authorization": "Bearer $ECHO_BRIDGE_TOKEN" }, "allowedEnvVars": ["ECHO_BRIDGE_TOKEN"] }] }
+    ]
+  }
+}
+```
+
+## For scripts
+
+Everything here needs `Authorization: Bearer YOUR-TOKEN`.
+
+```bash
+# say something (optional fields: from, urgent, question, replace_key, expires_in_minutes)
+curl -X POST https://YOUR-BRIDGE/api/say -H "Authorization: Bearer YOUR-TOKEN" \
+  -H "Content-Type: application/json" -d '{"text": "The backup finished.", "from": "Backup script"}'
+```
+
+| Address | |
+| --- | --- |
+| `POST /api/say` | Queue a message or, with `"question": true`, a question. Returns its id. |
+| `GET /api/messages/<id>` | A message or question, including a spoken answer. |
+| `GET /api/inbox` | Voice notes. `?collect=1` marks them collected, `?all=1` includes older ones. |
+| `GET /api/status` | The same information as the dashboard, as JSON. |
+| `POST /api/unpair` | Forget the paired Alexa skill. |
+| `POST /hook` | Receives Claude Code hook events. `?events=notification,stop`, `?expires_in_minutes=720`. |
+
+## Changing the name you say
+
+"Claude Bridge" is the skill's invocation name. To use another one (two or more words, no "Alexa", "Echo" or "skill" in it):
+
+```bash
+npm run alexa:model -- --invocation "garage helper"
+```
+
+Paste the regenerated file from `alexa/models/` into the JSON Editor and build the skill again.
+
+## Privacy and safety
+
+- **The token is a password.** Anyone who has the connector address can leave messages on your Echo and read your notes and recent conversation. To change it, set a new `BRIDGE_TOKEN` and update the connector address in Claude.
+- **Only your skill can call the bridge.** Each Alexa request must carry Amazon's signature, and the bridge accepts just one skill.
+- **A speaker is a shared space.** Anyone in the room hears what is read out, so the connector tells Claude to leave out anything private. Anyone in the room can also talk to it, so Claude is told to treat voice notes as possibly misheard and to check with you before acting on a note that asks for something destructive.
+- **What is stored.** The bridge keeps the last 60 messages, 60 notes and 40 conversation turns in your Cloudflare account, plus the id of your skill and your Alexa user id. Nothing else.
+- **Who else sees what.** Amazon turns your speech into text, as with any skill. Questions you ask go to the Claude API under your own API key. Voice Monkey, if you use it, receives the messages it speaks.
+
+## Costs and limits
+
+- **Cloudflare:** the free plan allows 100,000 requests a day, far more than a household uses.
+- **Alexa:** a skill in development is free and stays available on your own devices.
+- **Claude API:** pay per use, only for spoken answers. With the default model a typical exchange costs around a cent; `haiku` costs a small fraction of that. See the [pricing page](https://www.anthropic.com/pricing) for current prices.
+- A long answer is spoken a few paragraphs at a time; say "continue" for the next part. One answer is limited to roughly a thousand words.
+
+## When something does not work
+
+| What you see | What to check |
+| --- | --- |
+| Alexa does not know "Claude Bridge" | The Test tab is set to **Development**; you are signed in to the developer console with the Echo's Amazon account; the skill has your Echo's language. Try "Alexa, open the Claude Bridge skill". |
+| "There was a problem with the requested skill's response" | The endpoint is `https://YOUR-BRIDGE/alexa` and the certificate option is the wildcard one. Then open the dashboard: **Last problem** shows what the bridge saw. |
+| **Last problem** says the bridge is paired with a different skill | You created the skill a second time. Select **Forget this skill** on the dashboard, then open the skill again. |
+| "This bridge has no Claude API key yet" | Add `ANTHROPIC_API_KEY`. |
+| "The bridge's Claude API key was rejected" | The key is wrong or was revoked. Create a new one in the Claude Console. |
+| A browser shows "Not found" for the dashboard | The token in the address does not match `BRIDGE_TOKEN`, or the token contains characters other than letters, digits, `-` and `_`. |
+| Claude says it has no Echo tools | The connector is not enabled for that chat. Switch it on in the chat's tools menu. |
+| Messages are not read out by themselves | That is how Alexa skills work. Say "Alexa, open Claude Bridge", or set up one of the add-ons above. |
+
+Opening `https://YOUR-BRIDGE/alexa` in a browser always shows an error. That address only answers Amazon.
+
+## Working on the code
+
+```bash
+npm install
+npm test            # unit tests
+npm run typecheck
+npm run e2e         # runs the real Worker locally and drives it like Alexa and a Claude client would
+npm run alexa:model # rebuilds alexa/models/ from alexa/intents.json and checks Amazon's rules
+npm run dev         # local server; copy .dev.vars.example to .dev.vars first
+```
+
+Layout: `src/alexa` (voice conversation, signature check), `src/claude` (spoken answers), `src/mcp` (the connector), `src/store` (storage), `src/web` (dashboard and API), `src/notify` (push add-ons), `alexa/` (voice model), `integrations/` (Claude Code plugin).
+
+## What has been tested, and what has not
+
+Tested here: unit tests, a type check, and an end-to-end run of the real Worker in Cloudflare's local runtime, driven by correctly signed Alexa requests (with a test certificate chain), a real connector client in both protocol versions, the plugin's own hook command, and a stand-in for the Claude API. The voice model is checked against Amazon's published rules.
+
+Not yet tested against the real services, because that needs your accounts: Amazon accepting the voice model and calling the deployed bridge, the Claude apps adding the connector, live Claude API calls, Voice Monkey, and Alexa notifications. Expect the first real run to need a small adjustment or two; the dashboard's **Last problem** box is the place to look.

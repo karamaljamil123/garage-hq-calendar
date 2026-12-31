@@ -1,6 +1,7 @@
 import { modelLabel } from '../claude/models';
 import type { StatusSnapshot } from '../types';
 import { ago, escapeHtml as e } from '../util';
+import { TOKEN_RULE } from './status';
 
 /** The two HTML pages the bridge serves: a public landing page and the owner's dashboard. */
 
@@ -79,7 +80,7 @@ export function landingPage(tokenReady: boolean): Response {
 ${
   tokenReady
     ? '<p>If this is your bridge, open your dashboard at <code>/app/&lt;your bridge token&gt;</code> to see its status and the addresses to give to Claude and to Alexa.</p>'
-    : '<p>Set a secret named <code>BRIDGE_TOKEN</code> (16 characters or more) with <code>npx wrangler secret put BRIDGE_TOKEN</code>, then reload this page.</p>'
+    : `<p>Set a secret named <code>BRIDGE_TOKEN</code>: ${e(TOKEN_RULE)}. Use <code>npx wrangler secret put BRIDGE_TOKEN</code>, or the Worker's Settings → Variables and Secrets in the Cloudflare dashboard, then reload this page.</p>`
 }
 </div>`,
   );
@@ -87,7 +88,7 @@ ${
 
 const when = (at: number | undefined, now: number) => (at === undefined ? 'never' : ago(at, now));
 
-/** The parts of the dashboard that change, re-fetched by the page every few seconds. */
+/** The parts of the dashboard that change, re-fetched by the page while it is in view. */
 export function dashboardLists(s: StatusSnapshot): string {
   const messages = [...s.recentMessages].reverse();
   const notes = [...s.recentNotes].reverse();
@@ -174,9 +175,9 @@ export function dashboardPage(s: StatusSnapshot, origin: string, token: string, 
 
 <div class="card">
 <h2>Connect your Claudes</h2>
-<p>Claude apps (web, desktop, phone) and Cowork: Settings → Connectors → Add custom connector, and paste this address. It contains your token, so treat it like a password.</p>
+<p>Claude apps (web, desktop, phone) and Cowork: open <code>claude.ai/customize/connectors</code>, add a custom connector, and paste this address. It contains your token, so treat it like a password.</p>
 <div class="copy"><code id="connector">${e(connector)}</code><button class="quiet" type="button" data-copy="connector">Copy</button></div>
-<p>Claude Code, in a terminal:</p>
+<p>Claude Code picks that connector up by itself when it is signed in with your Claude account. If yours is not, run this in a terminal:</p>
 <div class="copy"><code id="cli">claude mcp add --transport http --scope user echo-bridge ${e(origin)}/mcp --header "Authorization: Bearer ${e(token)}"</code><button class="quiet" type="button" data-copy="cli">Copy</button></div>
 </div>
 
@@ -198,7 +199,7 @@ async function refresh() {
     if (res.ok) $('live').innerHTML = await res.text();
   } catch (err) { /* offline: keep what is shown */ }
 }
-setInterval(refresh, 8000);
+setInterval(refresh, 15000);
 document.addEventListener('visibilitychange', refresh);
 $('send').addEventListener('click', async () => {
   const text = $('text').value.trim();

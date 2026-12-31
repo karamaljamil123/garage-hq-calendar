@@ -157,6 +157,9 @@ try {
     assert.equal((await fetch(`${BASE}/app/not-the-token`)).status, 404);
     assert.equal((await fetch(`${BASE}/hook/not-the-token`, { method: 'POST', body: '{}' })).status, 404);
     assert.equal((await fetch(`${BASE}/api/say`, { method: 'POST', body: '{"text":"hi"}' })).status, 401);
+    // A pasted address with a doubled or trailing slash still works, and still needs the right token.
+    assert.equal((await fetch(`${BASE}//app/${TOKEN}/`)).status, 200);
+    assert.equal((await fetch(`${BASE}//app/not-the-token/`)).status, 404);
   });
 
   await step('Alexa: unsigned, forged and tampered requests are refused', async () => {
@@ -340,7 +343,7 @@ try {
     assert.ok(!opened.speech.includes('https://'), 'web addresses should not be read out');
   });
 
-  await step('the Claude Code plugin: its own hook command line delivers a notice', async () => {
+  await step('the Claude Code plugin: its hook command delivers a notice and its connector address works', async () => {
     const hooks = JSON.parse(readFileSync(path.join(root, 'integrations/claude-code/hooks/hooks.json'), 'utf8')).hooks;
     const settings = { bridge_url: BASE, bridge_token: TOKEN, announce: 'notification,stop' };
     const fill = (text, values) => text.replace(/\$\{user_config\.(\w+)\}/g, (_m, key) => values[key]);
@@ -365,6 +368,23 @@ try {
     assert.equal(silent.code, 0);
     const opened = await alexa(launch());
     assert.equal(opened.speech, 'Message from Claude Code, just now. Claude Code finished in plugin test. Done from the plugin. That is everything. What would you like to ask?');
+
+    // The plugin's connector entry, filled in the way Claude Code would, reaches the same tools
+    // (even when the address was typed with a slash at the end).
+    const servers = JSON.parse(readFileSync(path.join(root, 'integrations/claude-code/.mcp.json'), 'utf8')).mcpServers;
+    const server = servers['echo-bridge'];
+    assert.equal(server.type, 'http');
+    for (const bridgeUrl of [BASE, `${BASE}/`]) {
+      await withMcp(
+        'auto',
+        async (client) => {
+          const { tools } = await client.listTools();
+          assert.ok(tools.some((t) => t.name === 'echo_say'));
+        },
+        fill(server.url, { ...settings, bridge_url: bridgeUrl }),
+      );
+    }
+    assert.equal(fill(server.url, settings), `${BASE}/mcp/${TOKEN}`, 'must match the address given to the Claude apps, so Claude Code connects once');
   });
 
   await step('HTTP API: say, read back, inbox and dashboard', async () => {

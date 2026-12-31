@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { apiHook, describeHookEvent } from '../src/web/api';
+import { tokenConfigured } from '../src/web/status';
 import { announcementFor, createNotifier } from '../src/notify';
 import type { BridgeMeta, Env, OutboxMessage } from '../src/types';
 import { makeDeps } from './helpers/deps';
@@ -170,5 +171,23 @@ describe('Claude Code hook events', () => {
     const all = await deps.store.listMessages();
     expect(all).toHaveLength(3);
     expect(all[2]).toMatchObject({ from: 'Laptop', text: 'A Claude Code helper finished in my shop api.' });
+  });
+});
+
+describe('bridge token', () => {
+  const ok = (token: string | undefined) => tokenConfigured({ BRIDGE_TOKEN: token } as Env);
+
+  it('needs sixteen characters or more', () => {
+    expect(ok(undefined)).toBe(false);
+    expect(ok('short-token')).toBe(false);
+    expect(ok('exactly-16-chars')).toBe(true);
+    expect(ok('  a-token-pasted-with-spaces-around  \n')).toBe(true);
+  });
+
+  it('only accepts characters that survive in a web address', () => {
+    expect(ok('AbC123_-.~AbC123_-')).toBe(true);
+    for (const bad of ['has/slash-0123456789', 'has?question-0123456', 'has#hash-0123456789', 'has space 0123456789', 'has%percent-01234567', 'pässwörd-0123456789']) {
+      expect(ok(bad), bad).toBe(false);
+    }
   });
 });

@@ -7,7 +7,7 @@ import type { BridgeStoreApi, Deps, Env } from './types';
 import { bearerToken, errorMessage, json, safeEqual, text } from './util';
 import { apiHook, apiInbox, apiMessage, apiSay, apiStatus, apiUnpair } from './web/api';
 import { dashboardLists, dashboardPage, htmlFragment, landingPage } from './web/pages';
-import { buildStatus, MIN_TOKEN_CHARS, tokenConfigured } from './web/status';
+import { buildStatus, TOKEN_RULE, tokenConfigured } from './web/status';
 
 export { BridgeDO } from './store/durable-object';
 
@@ -59,8 +59,8 @@ function makeDeps(env: Env, ctx: ExecutionContext): Deps {
 const NO_TOKEN = () =>
   json(
     {
-      error: 'The bridge has no access token yet.',
-      fix: `Set a secret named BRIDGE_TOKEN (at least ${MIN_TOKEN_CHARS} characters): npx wrangler secret put BRIDGE_TOKEN`,
+      error: 'The bridge has no usable access token yet.',
+      fix: `Set a secret named BRIDGE_TOKEN (${TOKEN_RULE}): npx wrangler secret put BRIDGE_TOKEN`,
     },
     503,
   );
@@ -147,7 +147,8 @@ async function alexaRoute(deps: Deps, request: Request, startedAt: number): Prom
 // ---------------------------------------------------------------------------
 
 async function route(deps: Deps, request: Request, url: URL, startedAt: number): Promise<Response> {
-  const path = url.pathname.replace(/\/+$/, '') || '/';
+  // Doubled and trailing slashes come from pasting an address that already ended in one.
+  const path = url.pathname.replace(/\/{2,}/g, '/').replace(/\/$/, '') || '/';
   const method = request.method;
   const [, first, second, ...rest] = path.split('/');
   const extra = rest.length > 0;
