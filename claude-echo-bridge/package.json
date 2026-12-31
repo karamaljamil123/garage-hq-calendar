@@ -1,0 +1,28 @@
+{
+  "name": "claude-echo-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Two-way bridge between an Amazon Echo (Alexa custom skill) and every Claude surface (MCP connector + Claude API).",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "alexa:model": "node alexa/build-model.mjs",
+    "e2e": "node test/e2e/run.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "@modelcontextprotocol/server": "^2.6.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@peculiar/x509": "^3.1.1",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
+  }
+}

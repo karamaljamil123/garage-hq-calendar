@@ -1,0 +1,4 @@
+# Copy to .dev.vars for local development (never commit .dev.vars).
+BRIDGE_TOKEN=choose-a-long-random-string
+ANTHROPIC_API_KEY=sk-ant-...
+# ALEXA_SKILL_ID=amzn1.ask.skill.xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx

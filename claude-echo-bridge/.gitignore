@@ -1,0 +1,7 @@
+node_modules/
+.wrangler/
+.dev.vars
+*.log
+.secrets.json
+test/e2e/.tmp/
+worker-configuration.d.ts
