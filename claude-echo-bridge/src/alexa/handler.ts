@@ -157,7 +157,8 @@ export async function handleAlexa(
     meta,
     userKey: userId,
     state: readState(envelope.session?.attributes),
-    startedAt: options.startedAt ?? now,
+    // Wall-clock time: this measures how long the request has been running, not when records are stamped.
+    startedAt: options.startedAt ?? Date.now(),
     deadlineMs: options.deadlineMs ?? DEFAULT_DEADLINE_MS,
     holdAfterMs: options.holdAfterMs ?? DEFAULT_HOLD_MS,
   };

@@ -21,6 +21,7 @@
     "@modelcontextprotocol/client": "^2.6.0",
     "@peculiar/x509": "^3.1.1",
     "@types/node": "^26.6.12",
+    "reflect-metadata": "^0.2.2",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2",
     "wrangler": "^4.177.0"

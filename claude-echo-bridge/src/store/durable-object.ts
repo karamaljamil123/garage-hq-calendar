@@ -3,6 +3,7 @@ import type {
   BridgeMeta,
   BridgeStoreApi,
   Conversation,
+  ConversationPatch,
   ConversationTurn,
   Env,
   InboxNote,
@@ -10,6 +11,7 @@ import type {
   OutboxMessage,
 } from '../types';
 import { BridgeStore } from './bridge-store';
+import { serialized } from './serialized';
 
 /**
  * The single Durable Object that owns all bridge state. A Durable Object runs one request at a
@@ -23,11 +25,13 @@ export class BridgeDO extends DurableObject<Env> implements BridgeStoreApi {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    this.store = new BridgeStore({
-      get: <T>(key: string) => ctx.storage.get<T>(key),
-      put: <T>(key: string, value: T) => ctx.storage.put(key, value),
-      delete: (key: string) => ctx.storage.delete(key),
-    });
+    this.store = serialized(
+      new BridgeStore({
+        get: <T>(key: string) => ctx.storage.get<T>(key),
+        put: <T>(key: string, value: T) => ctx.storage.put(key, value),
+        delete: (key: string) => ctx.storage.delete(key),
+      }),
+    );
   }
 
   addMessage(input: NewMessage): Promise<OutboxMessage> {
@@ -72,10 +76,7 @@ export class BridgeDO extends DurableObject<Env> implements BridgeStoreApi {
   resetConversation(userKey: string): Promise<void> {
     return this.store.resetConversation(userKey);
   }
-  patchConversation(
-    userKey: string,
-    patch: Partial<Pick<Conversation, 'model' | 'pending' | 'lastSpeech'>>,
-  ): Promise<void> {
+  patchConversation(userKey: string, patch: ConversationPatch): Promise<void> {
     return this.store.patchConversation(userKey, patch);
   }
   finishPending(userKey: string, turnId: string, fullText: string, remaining: string, error?: string): Promise<void> {

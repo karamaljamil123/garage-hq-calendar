@@ -1,0 +1,76 @@
+import { modelLabel, resolveModel } from '../claude/models';
+import type { Deps, Env, StatusSnapshot } from '../types';
+import { ago } from '../util';
+
+/** Shorter tokens are refused: the token is the only thing protecting the connector and the API. */
+export const MIN_TOKEN_CHARS = 16;
+
+export function tokenConfigured(env: Env): boolean {
+  return (env.BRIDGE_TOKEN ?? '').trim().length >= MIN_TOKEN_CHARS;
+}
+
+export async function buildStatus(deps: Deps): Promise<StatusSnapshot> {
+  const [meta, messages, notes, conversation] = await Promise.all([
+    deps.store.getMeta(),
+    deps.store.listMessages(),
+    deps.store.takeNotes({ includeRead: true, peek: true, limit: 60 }),
+    deps.store.latestConversation(),
+  ]);
+  const envSkill = deps.env.ALEXA_SKILL_ID?.trim();
+  const skillId = envSkill || meta.skillId || undefined;
+  const snapshot: StatusSnapshot = {
+    now: deps.now(),
+    tokenConfigured: tokenConfigured(deps.env),
+    claudeConfigured: deps.brain.available,
+    model: resolveModel(deps.env),
+    webSearch: deps.env.WEB_SEARCH?.trim().toLowerCase() === 'on',
+    alexaVerification: deps.env.ALEXA_VERIFY !== 'off',
+    pushMethods: deps.notifier.methods,
+    alexaRequests: meta.alexaRequests,
+    mcpCalls: meta.mcpCalls,
+    waitingMessages: messages.filter((m) => m.deliveredAt === undefined).length,
+    openQuestions: messages.filter((m) => m.kind === 'question' && m.deliveredAt === undefined).length,
+    unreadNotes: notes.filter((n) => n.readAt === undefined).length,
+    recentMessages: messages.slice(-15),
+    recentNotes: notes.slice(-15),
+    recentTurns: (conversation?.turns ?? []).slice(-12),
+  };
+  if (skillId) {
+    snapshot.skillId = skillId;
+    snapshot.skillIdSource = envSkill ? 'env' : 'paired';
+  }
+  if (meta.lastAlexaAt !== undefined) snapshot.lastAlexaAt = meta.lastAlexaAt;
+  if (meta.lastAlexaRequest) snapshot.lastAlexaRequest = meta.lastAlexaRequest;
+  if (meta.lastMcpAt !== undefined) snapshot.lastMcpAt = meta.lastMcpAt;
+  if (meta.lastMcpClient) snapshot.lastMcpClient = meta.lastMcpClient;
+  if (meta.locale) snapshot.locale = meta.locale;
+  if (meta.lastError) snapshot.lastError = meta.lastError;
+  return snapshot;
+}
+
+/** The status as a few plain sentences (for the connector's status tool). */
+export function describeStatus(s: StatusSnapshot): string {
+  const lines: string[] = [];
+  lines.push(
+    s.skillId
+      ? s.lastAlexaAt !== undefined
+        ? `Echo: connected. Last heard from the Echo ${ago(s.lastAlexaAt, s.now)}.`
+        : 'Echo: a skill id is configured, but the Echo has not called the bridge yet.'
+      : 'Echo: not connected yet. The Alexa skill has not called the bridge.',
+  );
+  lines.push(
+    s.claudeConfigured
+      ? `Voice answers: on, using ${modelLabel(s.model)}${s.webSearch ? ' with web search' : ''}.`
+      : 'Voice answers: off (no Claude API key on the bridge). Messages, questions and voice notes still work.',
+  );
+  lines.push(
+    s.pushMethods.length
+      ? `Push: ${s.pushMethods.join(', ')}.`
+      : 'Push: none. Messages are read out when the user says "Alexa, open Claude Bridge".',
+  );
+  lines.push(
+    `Waiting to be read out: ${s.waitingMessages} (of which questions: ${s.openQuestions}). Voice notes not collected yet: ${s.unreadNotes}.`,
+  );
+  if (s.lastError) lines.push(`Last problem (${ago(s.lastError.at, s.now)}, ${s.lastError.where}): ${s.lastError.message}`);
+  return lines.join('\n');
+}

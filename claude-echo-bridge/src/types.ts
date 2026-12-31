@@ -116,6 +116,12 @@ export interface Conversation {
   lastSpeech?: string;
 }
 
+export interface ConversationPatch {
+  model?: string | null;
+  pending?: PendingAnswer | null;
+  lastSpeech?: string | null;
+}
+
 export interface BridgeMeta {
   seq: number;
   /** Alexa skill id this bridge is paired with (from env, or trusted on first use). */
@@ -174,7 +180,8 @@ export interface BridgeStoreApi {
   /** Replaces the text of a turn (used when a background answer completes). */
   updateTurn(userKey: string, turnId: string, text: string, partial: boolean): Promise<void>;
   resetConversation(userKey: string): Promise<void>;
-  patchConversation(userKey: string, patch: Partial<Pick<Conversation, 'model' | 'pending' | 'lastSpeech'>>): Promise<void>;
+  /** Sets fields on the conversation; null clears a field. */
+  patchConversation(userKey: string, patch: ConversationPatch): Promise<void>;
   /**
    * Called when a background answer finishes: stores the full text on the turn and, only if that
    * turn is still the pending one, marks the pending answer done with what is left to speak.

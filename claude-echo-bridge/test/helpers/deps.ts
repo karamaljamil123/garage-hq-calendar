@@ -1,5 +1,6 @@
 import { BridgeStore } from '../../src/store/bridge-store';
 import { MemoryKV } from '../../src/store/memory';
+import { serialized } from '../../src/store/serialized';
 import type { Deps, Env, Notifier, NotifyResult, VoiceBrain, VoiceReply, VoiceReplyRequest } from '../../src/types';
 
 export interface TestDeps extends Deps {
@@ -29,7 +30,7 @@ export interface TestDepsOptions {
 export function makeDeps(options: TestDepsOptions = {}): TestDeps {
   let clock = options.startTime ?? Date.UTC(2026, 11, 30, 12, 0, 0);
   const now = () => clock;
-  const store = new BridgeStore(new MemoryKV(), now);
+  const store = serialized(new BridgeStore(new MemoryKV(), now));
   const background: Promise<unknown>[] = [];
   const brainCalls: VoiceReplyRequest[] = [];
   const notified: string[] = [];

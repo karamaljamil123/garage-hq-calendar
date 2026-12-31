@@ -2,6 +2,7 @@ import type {
   BridgeMeta,
   BridgeStoreApi,
   Conversation,
+  ConversationPatch,
   ConversationTurn,
   InboxNote,
   NewMessage,
@@ -16,12 +17,12 @@ export interface KV {
 }
 
 export const LIMITS = {
-  outbox: 100,
-  inbox: 100,
-  turns: 60,
-  messageChars: 2000,
-  noteChars: 2000,
-  turnChars: 8000,
+  outbox: 60,
+  inbox: 60,
+  turns: 40,
+  messageChars: 1500,
+  noteChars: 1500,
+  turnChars: 3000,
   fromChars: 40,
 } as const;
 
@@ -222,16 +223,19 @@ export class BridgeStore implements BridgeStoreApi {
     await this.saveConversation(userKey, conv);
   }
 
-  async patchConversation(
-    userKey: string,
-    patch: Partial<Pick<Conversation, 'model' | 'pending' | 'lastSpeech'>>,
-  ): Promise<void> {
+  async patchConversation(userKey: string, patch: ConversationPatch): Promise<void> {
     const conv = await this.getConversation(userKey);
-    for (const key of ['model', 'pending', 'lastSpeech'] as const) {
-      if (!(key in patch)) continue;
-      const value = patch[key];
-      if (value === undefined) delete conv[key];
-      else (conv as unknown as Record<string, unknown>)[key] = value;
+    if (patch.model !== undefined) {
+      if (patch.model === null) delete conv.model;
+      else conv.model = patch.model;
+    }
+    if (patch.pending !== undefined) {
+      if (patch.pending === null) delete conv.pending;
+      else conv.pending = patch.pending;
+    }
+    if (patch.lastSpeech !== undefined) {
+      if (patch.lastSpeech === null) delete conv.lastSpeech;
+      else conv.lastSpeech = patch.lastSpeech;
     }
     await this.saveConversation(userKey, conv);
   }
