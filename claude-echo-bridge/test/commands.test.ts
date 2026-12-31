@@ -161,6 +161,9 @@ describe('voice commands', () => {
 
   it('"ask claude ..." and "hey claude ..." address the voice itself', () => {
     expect(parseCommand('ask claude what is the tallest mountain')).toEqual({ type: 'chat', text: 'what is the tallest mountain' });
+    expect(parseCommand('ask claude to tell me a joke')).toEqual({ type: 'chat', text: 'tell me a joke' });
+    expect(parseCommand('ask claude to what extent is that true')).toEqual({ type: 'chat', text: 'to what extent is that true' });
+    expect(parseCommand('ask claude to read my messages')).toEqual({ type: 'read', again: false });
     expect(parseCommand('hey claude, how far is the moon')).toEqual({ type: 'chat', text: 'how far is the moon' });
     expect(parseCommand('Claude, what time zone is Lisbon in')).toEqual({ type: 'chat', text: 'what time zone is Lisbon in' });
     expect(parseCommand('cloud computing explained simply')).toEqual({ type: 'chat', text: 'cloud computing explained simply' });

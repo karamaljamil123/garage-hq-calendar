@@ -308,12 +308,12 @@ interface Reading {
 }
 
 /**
- * Taken off what is sent to Claude: "hey claude, ..." and "ask claude ...". A name that the sentence
- * is about stays: "Claude Code is slow today", "Claude Monet, who was he", "okay cloud storage".
+ * Taken off what is sent to Claude: "hey claude, ..." and "ask claude (to) ...". A name that the
+ * sentence is about stays: "Claude Code is slow today", "Claude Monet, who was he", "okay cloud storage".
  */
 const NOT_A_SUBJECT = '(?!(?:code|coat|cowork|co work|desktop|chat|opus|sonnet|haiku|fable|\\d)\\b)';
 const ADDRESS_PREFIX = new RegExp(
-  `^(?:(?:hey|hi|hello|yo) ${CLAUDE}[,:]? +${NOT_A_SUBJECT}|(?:ok|okay|ask) ${CLAUDE_NAME}[,:]? +${NOT_A_SUBJECT}|claude[,:] +)(?=\\S)`,
+  `^(?:(?:hey|hi|hello|yo) ${CLAUDE}[,:]? +${NOT_A_SUBJECT}|(?:ok|okay) ${CLAUDE_NAME}[,:]? +${NOT_A_SUBJECT}|ask ${CLAUDE_NAME}[,:]? +${NOT_A_SUBJECT}(?:to +(?!(?:what|which|whom|who|whose|where|when|how)\\b))?|claude[,:] +)(?=\\S)`,
   'i',
 );
 /** The same, as the recogniser may spell it; used only to look for a command behind the name. */
