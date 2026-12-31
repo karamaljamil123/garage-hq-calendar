@@ -56,20 +56,26 @@ function re(source: string): RegExp {
 }
 
 const STOP_WORDS =
-  "stop|stop it|stop that|stop talking|cancel|exit|quit|end|close|goodbye|good bye|bye|bye bye|good night|goodnight|see you|see you later|talk to you later|i'm done|im done|i am done|i'm finished|i am finished|we're done|we are done|all done|finished|that's all|thats all|that is all|that's it|thats it|that'll be all|that will be all|that'll do|that's everything|that is everything|that's enough|that is enough|enough|no more|never ?mind|nothing|nothing else|no|nope|no (?:thanks|thank you)(?: that's all| that is all| that will be all)?|no nothing|no that's all|no that's it|i'm good|i am good|no i'm good|no i am good|we're finished|we are finished|shut up|be quiet|quiet|go away|done|end (?:the |this )?(?:conversation|session)|(?:exit|close|quit|leave) (?:the )?(?:bridge|claude bridge|skill)";
-const STOP = re(`(?:ok |okay |alexa |please |just )?(?:${STOP_WORDS})(?: now| please| claude| thanks| thank you| for now)?`);
+  "stop|stop it|stop that|stop talking|cancel|exit|quit|end|close|goodbye|good bye|bye|bye bye|good night|goodnight|see you|see you later|talk to you later|i'm done|im done|i am done|i'm finished|i am finished|we're done|we are done|all done|finished|that's all|thats all|that is all|that's all i need|that's all i needed|that's it|thats it|that'll be all|that will be all|that'll do|that's everything|that is everything|that's enough|that is enough|enough|no more|never ?mind|nothing|nothing else|no|nope|(?:no )+stop|stop stop(?: stop)?|gotta go|i gotta go|i have to go|i've got to go|no (?:thanks|thank you)(?: that's all| that is all| that will be all)?|no nothing|no that's all|no that's it|i'm good|i am good|no i'm good|no i am good|we're finished|we are finished|shut up|be quiet|quiet|go away|done|end (?:the |this )?(?:conversation|session)|(?:exit|close|quit|leave) (?:the )?(?:bridge|claude bridge|skill)";
+/** "Just stop" is a command. "Just finished" and "just enough" are answers. */
+const JUST = 'just(?! (?:finished|done|enough)\\b)';
+const STOP = re(`(?:ok |okay |alexa |please |${JUST} )?(?:${STOP_WORDS})(?: now| please| claude| thanks| thank you| for now| for today| for tonight)?`);
 const THANKS = re(
   "(?:ok |okay |great |perfect |cool )?(?:(?:thanks|thank you|thanks a lot|thank you very much|cheers)(?: claude| so much)?(?: that's all| thats all| that is all| that's it| that will be all| bye| goodbye| good night)?|that's all thanks|thats all thanks|that's all thank you)",
 );
 /** Words that end the session even while a question is waiting for an answer. */
 const HARD_STOP = re(
-  '(?:ok |okay |alexa |please |just )?(?:stop|stop it|stop that|stop talking|cancel|exit|quit|goodbye|good bye|bye|bye bye|never ?mind|shut up|be quiet|go away)(?: now| please| claude| thanks| thank you| for now)?',
+  `(?:ok |okay |alexa |please |${JUST} )?(?:stop|stop it|stop that|stop talking|stop stop(?: stop)?|cancel|exit|quit|goodbye|good bye|bye|bye bye|never ?mind|shut up|be quiet|go away)(?: now| please| claude| thanks| thank you| for now)?`,
 );
 
 const MSG = '(?:messages?|notifications?)';
+/** "Yes, read them": the yes belongs to the command. */
+const YES = '(?:(?:yes|yeah|yep|sure)(?: please)? )?';
+const ALOUD = '(?: to me| for me| out| out loud| aloud)?';
 const READ = [
-  re(`(?:let me )?(?:read|check|play|get|hear|show|give|tell)(?: me)?(?: out)?(?: for)?(?: the rest of)?(?: my| the| any| all| all my| all the)?(?: new| unread| latest| last| next)? ${MSG}(?<again> again| one more time| once more)?`),
-  re(`(?:do i have |have i got |are there |is there |do you have |have you got |got )?(?:any |some |a )?(?:new |unread |more |next )?${MSG}(?: for me| waiting| waiting for me)?`),
+  re(`${YES}(?:go ahead and )?(?:let me )?(?:read|check|play|get|hear|show|give|tell)(?: me)?(?: out)?(?: for)?(?: the rest of)?(?: my| the| any| all| all my| all the| all of my)?(?: new| unread| latest| last| next)? ${MSG}${ALOUD}(?<again> again| one more time| once more)?`),
+  re(`(?:do i have |have i got |are there |is there |do you have |have you got |got )?(?:any |some |a |my )?(?:new |unread |more |next )?${MSG}(?: for me| waiting| waiting for me)?`),
+  re("(?:check|read|open)(?: my| the)? inbox|(?:my )?inbox|what(?:'s| is) in my inbox"),
   re(`what(?:'s| is| are)? (?:my (?:new )?${MSG}|the ${MSG}|new|the latest|waiting(?: for me)?)`),
   re(`what ${MSG} (?:do i have|are there|have i got|are waiting)`),
   // "What did Claude Code say" is about a message. "What did he say" is a follow-up for Claude.
@@ -79,12 +85,14 @@ const READ = [
   re(`has (?:${OTHER_CLAUDES}) (?:finished|replied|answered|said anything)`),
   re(`(?:is there |do you have |have you got |do i have |got )?anything (?:new|waiting|for me|waiting for me)(?: for me)?|what do you have for me|any updates(?: from (?:${OTHER_CLAUDES}|${CLAUDE}))?|what's new|whats new|what is new`),
   // "Read it" answers an offer from Claude ("want me to read it?"), so it is not here.
-  re('(?:read|play) (?:them|those|that message|the messages?|the next ones?)(?<again> again)?'),
+  re(`${YES}(?:go ahead and )?(?:read|play) (?:them|those|that message|the messages?|the next ones?)(?: all)?${ALOUD}(?<again> again| one more time| once more)?`),
 ];
 const READ_AGAIN = re(`(?:repeat|replay) (?:my |the )?(?:last |latest )?${MSG}`);
 
 const NOTE_NOUN = '(?:a |an |another )?(?:quick |voice |new )?(?:note|message|memo|reminder)';
-const SAYING = '(?: that says| that| saying| to say| which says)';
+/** "That" as a link word ("a note that the gate is open"), not as what the note is about ("that is wrong"). */
+const THAT = "that(?! (?:is|was|are|were|will|would|should|can|could|has|had|have|does|did|isn't|wasn't|won't|can't|doesn't|didn't)\\b)";
+const SAYING = `(?: that says| ${THAT}| saying| to say| which says)`;
 /** Verbs that dictate: the words after "take a note" are the note. */
 const DICTATE = '(?:take|make|leave|jot)';
 /** Verbs that file something, unless what follows says who or what it is about ("add a reminder to call mum"). */
@@ -97,6 +105,10 @@ const NOT_ABOUT = '(?!(?:to|for|about|of|on|from|in|with|regarding|concerning)\\
 /** "Leave a note for my neighbour" is about a person the bridge cannot reach, so the voice should hear it. */
 const NOT_FOR_SOMEONE = '(?! (?:for|to) (?:my|our|his|her|their|your) )';
 const NOT_A_KIND_OF_NOTE = '(?!(?:taking|takers?|books?|pads?|paper|apps?|worthy|cards?|values?|names?|durations?|frequenc(?:y|ies))\\b)';
+/** "Note that ..." said as a command. After "I'd like to", it is a turn of phrase ("I'd like to note that I disagree"). */
+const NOTE_THAT = re('note that (?<text>.+)');
+// "note buy milk" is a note; "note taking apps" and "note the difference between ..." are questions.
+const NOTE_BARE = re(`note (?!(?:to self|that|down|this down|it down|the differences?)\\b)${NOT_A_KIND_OF_NOTE}(?<text>.+)`);
 const NOTE = [
   // "take a note ...", "leave a message for Claude Code saying ...".
   re(`${DICTATE}(?: me| down)? ${NOTE_NOUN}(?: (?:for|to) (?<who>${ADDRESSEE}))?${NOT_FOR_SOMEONE}${SAYING}? (?<text>.+)`),
@@ -111,16 +123,15 @@ const NOTE = [
   // "note for Claude Code ...", "message for Cowork ...".
   re(`${NOTE_NOUN} (?:for|to) (?<who>${A_SESSION})${SAYING}? (?<text>.+)`),
   // "write down ...", "note down ...", "take this down ...".
-  re(`(?:write|jot|note)(?: this| that| it)? down(?: for me)? (?:${NOTE_NOUN} )?(?:that )?(?<text>.+)`),
-  re('take this down(?: for me)? (?!a notch\\b)(?:that )?(?<text>.+)'),
+  re(`(?:write|jot|note)(?: this| that| it)? down(?: for me)? (?:${NOTE_NOUN} )?(?:${THAT} )?(?<text>.+)`),
+  re(`take this down(?: for me)? (?!a notch\\b)(?:${THAT} )?(?<text>.+)`),
   re(`(?:new|another) (?:voice )?(?:note|memo) ${NOT_A_KIND_OF_NOTE}(?<text>.+)`),
-  re('note to self(?: that)? (?<text>.+)'),
-  re('note that (?<text>.+)'),
-  // "note buy milk" is a note; "note taking apps" and "note the difference between ..." are questions.
-  re(`note (?!(?:to self|that|down|this down|it down|the differences?)\\b)${NOT_A_KIND_OF_NOTE}(?<text>.+)`),
-  re(`(?:tell|remind|let|message|ping) (?<who>${ADDRESSEE})(?: know)?(?: that| to)? (?<text>.+)`),
+  re(`note to self(?: ${THAT})? (?<text>.+)`),
+  NOTE_THAT,
+  NOTE_BARE,
+  re(`(?:tell|remind|let|message|ping) (?<who>${ADDRESSEE})(?: know)?(?: ${THAT}| to)? (?<text>.+)`),
   // "ask claude ..." is a question for the voice itself; "ask claude code to ..." is a note.
-  re(`ask (?<who>${OTHER_CLAUDES})(?: that| to| if| whether)? (?<text>.+)`),
+  re(`ask (?<who>${OTHER_CLAUDES})(?: ${THAT}| to| if| whether)? (?<text>.+)`),
   // "remember that the gate code changed", but not "remember that song by ..." or "remember that time we ...".
   re(`remember (?:that|to) (?!${RECALLED}\\b)(?<text>.+)`),
   re(`remember this (?!(?:conversation|chat|discussion|${RECALLED})\\b)(?<text>.+)`),
@@ -134,9 +145,16 @@ const NOTE_EMPTY = [
   re(`(?:i have |i've got |here's |here is )?${NOTE_NOUN} (?:for|to) (?<who>${A_SESSION})`),
   re('(?:a |another |new )?(?:quick |voice )?(?:note|memo)'),
   re('(?:write|jot|note)(?: this| that| it)? down(?: for me)?|take this down(?: for me)?'),
+  // "Tell Claude Code", "I want to ask Cowork something": who it is for is known, the note is still to come.
+  re(`(?:tell|remind|message|ping) (?<who>${A_CLAUDE}|${OTHER_CLAUDES})(?: to| that| something)?`),
+  re(`ask (?<who>${OTHER_CLAUDES})(?: to| that| something| a question)?`),
+  re(`let (?<who>${A_CLAUDE}|${OTHER_CLAUDES}) know(?: that| something)?`),
 ];
-/** A note with nothing in it yet: "take a note please", "make a note of that", "take a note Claude". */
-const NO_NOTE_BODY = re(`(?:please|thanks|thank you|now|for me|of (?:that|this|it)|${CLAUDE})(?: please)?`);
+const OTHER_CLAUDE = re(OTHER_CLAUDES);
+/** A note with nothing in it yet: "take a note please", "make a note of that for me", "take a note Claude". */
+const NO_NOTE_BODY = re(
+  `(?:please|thanks|thank you|now|to|saying|something|a question|(?:of )?(?:that|this|it)(?: for (?:me|later|now))?|for (?:me|later|now)|(?:(?:for|to) )?(?:my |the )?${CLAUDE})(?: please)?`,
+);
 
 const NEW = [
   re('(?:start |begin |open )?(?:a |an |another )?(?:new|fresh|different) (?:conversation|chat|topic|start|session|subject)|another (?:conversation|chat|topic|session|subject)'),
@@ -145,21 +163,23 @@ const NEW = [
   re('(?:forget|clear|reset|wipe|erase|delete)(?: all| about)? (?:everything|(?:the |this |our |my )?(?:conversation|chat|history|chat history|conversation history)|your memory)'),
 ];
 const CONTINUE = re(
-  "(?:please |ok |okay |yes |yeah |yep |sure )?(?:continue|continue reading|go on|keep going|keep reading|keep talking|carry on|go ahead|the rest|and the rest|read the rest|hear the rest|give me the rest|read on|read more|say more|say the rest|tell me the rest|what's the rest|what is the rest|finish|finish that|finish it|more|tell me more|next|and then|then what|what else|is it ready|is that ready|is the answer ready|is it done|is it done yet|are you done|are you done yet|are you finished|have you finished|are you ready|ready|i'm ready|i am ready)(?: please)?",
+  "(?:(?:please|ok|okay|yes|yeah|yep|sure|so) ){0,2}(?:do )?(?:continue|continue on|continue reading|go on|go on then|keep going|keep reading|keep talking|carry on|go ahead|the rest|the rest of it|and the rest|read the rest|hear the rest|give me the rest|read on|read more|say more|say the rest|tell me the rest|what's the rest|what is the rest|finish|finish that|finish it|more|tell me more|next|next part|the next part|next one|next bit|and|and then|then what|what else|is it ready|is that ready|is the answer ready|is it done|is it done yet|are you done|are you done yet|are you finished|have you finished|are you ready|ready|i'm ready|i am ready)(?: please)?",
 );
 const REPEAT = re(
   "(?:please |can you |could you |sorry )?(?:repeat|repeat that|repeat it|repeat the last thing|repeat the question|repeat the answer|say that again|say it again|say again|say that one more time|say it one more time|say the question again|read it again|read that again|play it again|play that again|tell me again|ask me again|ask again|again|once more|one more time|what did you say|what did you just say|what was that|what was the question|what's the question|what is the question|what|sorry|sorry what|pardon|pardon me|excuse me|huh|come again|i didn't catch that|i did not catch that|i didn't hear that|i did not hear that|i didn't hear you|i did not hear you|i didn't get that|i missed that)(?: please)?",
 );
 const STATUS = [
-  re('(?:bridge |connection )?status'),
-  re('(?:what|which) model (?:are you|is this|are you using|am i talking to|are you running|do you use|am i using)(?: on| using)?|who am i talking to'),
+  re("(?:(?:give me|check|show me|what's|what is) )?(?:the |your )?(?:bridge |connection )?status(?: report)?"),
+  re('(?:what|which) model (?:are you|is this|are you using|am i talking to|are you running|do you use|am i using|are we using)(?: on| using)?|who am i talking to'),
   re('are you (?:connected|working|online|there|still there)'),
   re("what(?:'s| is) (?:your|the)(?: bridge)? status"),
   re('is the bridge (?:working|connected|online|up|on)'),
   re('(?:which|what) (?:claude|version) (?:is this|are you|am i talking to)'),
 ];
 const HELP = re(
-  'help|help me|i need help|what can (?:you|i) (?:do|say|ask)(?: for me| to you)?|what do i say|what should i say|how does this work|how do i (?:use (?:this|you)|leave a (?:note|message)|read my messages|answer|answer a question|change (?:the )?model)|what are the commands|what commands are there|commands|instructions',
+  // "What can I do", "what should I say" and "how do I answer" are things people ask Claude about
+  // their day. The handler takes them as a call for help while it waits for an answer or a note.
+  'help|help me|i need help|what can you do(?: for me)?|what can i (?:say|ask)(?: you| to you)?|how does this work|how do i (?:use (?:this|you)|leave a (?:note|message)|read my messages|answer (?:a|the|that) question|change (?:the )?model)|what are the commands|what commands are there|what commands can i use|list (?:the )?commands|commands|instructions',
 );
 const SKIP = re(
   "skip|skip it|skip that|skip this|skip one|skip that one|skip this one|skip for now|skip that for now|skip the question|skip that question|skip this question|next question|ask me later|ask again later|ask me again later|not now|not right now|later|maybe later|pass|i'll answer later|i will answer later|answer later|i'll tell you later|i'll get back to you|come back to that|let me think about it|i don't want to answer|i would rather not say|i'd rather not say|no answer",
@@ -199,20 +219,24 @@ const MODEL_TRAITS: Record<string, string> = {
   'most capable': 'fable',
   strongest: 'fable',
 };
-const MODEL_DEFAULTS: Record<string, string> = { default: 'default', normal: 'default', usual: 'default' };
+/** "Default" means the model by itself. The others only with "model" or "one": "back to normal" is about something else. */
+const MODEL_DEFAULTS: Record<string, string> = { default: 'default', normal: 'default', usual: 'default', regular: 'default', standard: 'default' };
 const MODEL_WORDS: Record<string, string> = { ...MODEL_NAMES, ...MODEL_TRAITS, ...MODEL_DEFAULTS };
 
 const oneOf = (words: Record<string, string>) => `(?:${Object.keys(words).join('|')})`;
-const MODEL_VERB = '(?:use|switch to|switch back to|go back to|back to|change back to|switch|change to|talk to|let me talk to|(?:set|change|switch)(?: the)? models? to)';
-const MODEL_TAIL = '(?: instead| again)?(?: please)?';
+const MODEL_VERB = '(?:use|try|go with|switch to|switch back to|go back to|back to|change back to|switch|change to|talk to|let me talk to|(?:set|change|switch)(?: the)? models? to)';
+const MODEL_TAIL = '(?: instead| again| from now on| for now| for this)?(?: please)?';
 const MODEL = [
-  // By name: "use haiku", "switch to the sonnet model".
-  re(`${MODEL_VERB}(?: the| a| claude)? (?<choice>${oneOf(MODEL_NAMES)})(?: model| one| version)?${MODEL_TAIL}`),
+  // By name: "use haiku", "switch to the sonnet model". With "a" or "the" and no "model", a haiku,
+  // a sonnet, a fable and an opus are things to write: "use a sonnet instead".
+  re(`${MODEL_VERB}(?: claude)? (?<choice>${oneOf(MODEL_NAMES)})(?: model| one| version)?${MODEL_TAIL}`),
+  re(`${MODEL_VERB} (?:the|a) (?<choice>${oneOf(MODEL_NAMES)}) (?:model|one|version)${MODEL_TAIL}`),
   // By description, only when it plainly means a model: "use the fast one", not "use the quick version".
   re(`${MODEL_VERB}(?: the| a)? (?<choice>${oneOf(MODEL_TRAITS)}) (?:model|one)${MODEL_TAIL}`),
   // A superlative needs no noun: "use the fastest".
   re(`${MODEL_VERB} the (?<choice>smartest|fastest|quickest|cheapest|strongest|most capable)${MODEL_TAIL}`),
-  re(`${MODEL_VERB}(?: the| your)? (?<choice>${oneOf(MODEL_DEFAULTS)})(?: model| one)?${MODEL_TAIL}`),
+  re(`${MODEL_VERB}(?: the| your)? (?<choice>default)(?: model| one)?${MODEL_TAIL}`),
+  re(`${MODEL_VERB}(?: the| your)? (?<choice>${oneOf(MODEL_DEFAULTS)}) (?:model|one)${MODEL_TAIL}`),
 ];
 const MODEL_RESET = re('reset (?:the |your )?model');
 
@@ -255,8 +279,12 @@ function normalizeWithMap(raw: string): { text: string; at: number[] } {
   return { text, at };
 }
 
-/** Characters that belong to the word they stand in front of: "$5", "#12", "(maybe)". */
-const OPENERS = '$£€¥#@+(["“‘';
+/** Punctuation that ends what came before, so it is never the start of a note: "take a note: buy milk". */
+const BREAKS = ',;:–—';
+/** What is left off the end of a note. */
+const TRAILERS = ',;:–—-';
+/** A letter or a number in any script. */
+const WORDLIKE = /[\p{L}\p{N}]/u;
 
 /**
  * The words between two positions of the normalized text, as they were said: with their capitals,
@@ -268,14 +296,34 @@ function asSaid(raw: string, normalized: string, start: number, end: number): st
   if (map.text !== normalized || start < 0 || start >= end || end > map.at.length) return null;
   let from = map.at[start]!;
   let to = map.at[end - 1]! + 1;
-  while (from > 0 && OPENERS.includes(raw[from - 1]!)) from -= 1;
-  while (to < raw.length && !/\s/.test(raw[to]!)) to += 1;
-  return (
-    raw
-      .slice(from, to)
-      .replace(/[\s,;:–—-]+$/, '')
-      .trim() || null
-  );
+  // Characters the patterns never see still belong to the word they are attached to: the "É" of
+  // "Émile", the "$" of "$5", the point of ".5". They are taken back up to the word before.
+  let before = start - 1;
+  while (before >= 0 && map.at[before]! >= from) before -= 1;
+  const floor = before >= 0 ? map.at[before]! + 1 : 0;
+  const ceiling = end < map.at.length ? map.at[end]! : raw.length;
+  const space = (i: number) => /\s/.test(raw[i]!);
+  for (;;) {
+    while (from > floor && !BREAKS.includes(raw[from - 1]!) && !space(from - 1)) from -= 1;
+    // A whole word of such characters ("½ cup", "東京 trip") is part of the note too.
+    let gap = from;
+    while (gap > floor && space(gap - 1)) gap -= 1;
+    let word = gap;
+    while (word > floor && !space(word - 1)) word -= 1;
+    if (word === gap || (word === floor && floor > 0) || !WORDLIKE.test(raw.slice(word, gap))) break;
+    from = word;
+  }
+  for (;;) {
+    while (to < ceiling && !space(to)) to += 1;
+    let gap = to;
+    while (gap < ceiling && space(gap)) gap += 1;
+    let word = gap;
+    while (word < ceiling && !space(word)) word += 1;
+    if (word === gap || !WORDLIKE.test(raw.slice(gap, word))) break;
+    to = word;
+  }
+  while (to > from && (TRAILERS.includes(raw[to - 1]!) || space(to - 1))) to -= 1;
+  return raw.slice(from, to).trim() || null;
 }
 
 function labelFor(who: string | undefined): string {
@@ -285,8 +333,11 @@ function labelFor(who: string | undefined): string {
   return '';
 }
 
+const LINK_WORD = keep(new RegExp(`^(?:${THAT}|to(?! do list\\b)|saying|of(?! course\\b))\\s+`, 'i'));
+
 function tidyNote(text: string, label: string): string {
-  const body = text.trim().replace(/^(?:that|to|saying|of)\s+/i, '');
+  // A link word left over from the command goes; "that is wrong", "to do list" and "of course" stay whole.
+  const body = text.trim().replace(LINK_WORD, '');
   return label + body.charAt(0).toUpperCase() + body.slice(1);
 }
 
@@ -305,6 +356,8 @@ interface Reading {
   asked: boolean;
   /** Read without a leading "can I": "can I leave a note for the mailman" is not dictation. */
   own?: boolean;
+  /** Read without a leading "I'd like to" or "let's". */
+  wish?: boolean;
 }
 
 /**
@@ -320,7 +373,8 @@ const ADDRESS_PREFIX = new RegExp(
 const SPOKEN_ADDRESS = keep(new RegExp(`^(?:(?:hey|hi|hello|ok|okay|yo) )?${CLAUDE} (?=\\S)`));
 /** "Ask Claude to read my messages": the same as saying it to the voice. */
 const ASK_LEAD = keep(new RegExp(`^ask ${CLAUDE} (?:to )?(?=\\S)`));
-const FILLER_LEAD = keep(/^(?:ok|okay|um|uh|er|erm|alexa|just|i said) (?=\S)/);
+/** Not the "uh" of "uh huh", which is a yes, nor the "just" of "just finished". */
+const FILLER_LEAD = keep(new RegExp(`^(?:ok|okay|um|uh(?! huh$)|er|erm|alexa|${JUST}|i said) (?=\\S)`));
 const PLEASE_LEAD = keep(/^please (?=\S)/);
 const CAN_YOU_LEAD = keep(/^(?:can|could|will|would) you (?:please )?(?=\S)/);
 const WISH_LEAD = keep(/^(?:(?:can|could) we (?:please )?|let's |lets |let us |you can |i(?:'d| would) like (?:you )?to |i want (?:you )?to |i need (?:you )?to )(?=\S)/);
@@ -330,7 +384,11 @@ const NAME_TAIL = keep(new RegExp(`(?<=\\S) ${CLAUDE}$`));
 /** Not after a single word: "what now" asks what comes next, it is not "what". */
 const NOW_TAIL = keep(/(?<=\S \S+) now$/);
 /** "My answer is stop": the words after it are an answer to pass on exactly, never a command. */
-const ANSWER_LEAD = /^(?:(?:my|the) (?:answer|reply) is|answer with|reply with)[,:]? +(?=\S)/i;
+const ANSWER_LEAD = /^(?:(?:ok|okay|um|uh|er|so|well|alexa|claude)[,.]? +){0,3}(?:(?:my|the) (?:answer|reply) is|answer with|reply with)[,:]? +(?=\S)/i;
+/** The end of what was left off in front of a reading, when it was the speaker's own wish. */
+const SELF_WISH = keep(/(?:^| )i(?:'d like| would like| want| need) to $/);
+/** Sayings that only look like a command. */
+const IDIOM = re('you can say that again');
 
 const MAX_READINGS = 12;
 
@@ -346,20 +404,22 @@ function readings(text: string, strict = false): Reading[] {
     : [[SPOKEN_ADDRESS, false], [ASK_LEAD, true], [FILLER_LEAD, false], [PLEASE_LEAD, false], [CAN_YOU_LEAD, true], [WISH_LEAD, true], [CAN_I_LEAD, true]];
   const tails = strict ? [POLITE_TAIL] : [POLITE_TAIL, NAME_TAIL, NOW_TAIL];
   const out: Reading[] = [{ text, start: 0, end: text.length, asked: false }];
-  const add = (start: number, end: number, asked: boolean, own: boolean) => {
+  const add = (start: number, end: number, from: Reading, lead?: RegExp, asked = false) => {
     if (end > start && out.length < MAX_READINGS && !out.some((o) => o.start === start && o.end === end)) {
-      out.push({ text: text.slice(start, end), start, end, asked, ...(own ? { own } : {}) });
+      const own = Boolean(from.own) || lead === CAN_I_LEAD;
+      const wish = Boolean(from.wish) || lead === WISH_LEAD;
+      out.push({ text: text.slice(start, end), start, end, asked: from.asked || asked, ...(own ? { own } : {}), ...(wish ? { wish } : {}) });
     }
   };
   for (let i = 0; i < out.length; i += 1) {
     const reading = out[i]!;
     for (const [lead, asked] of leads) {
       const m = lead.exec(reading.text);
-      if (m) add(reading.start + m[0].length, reading.end, reading.asked || asked, Boolean(reading.own) || lead === CAN_I_LEAD);
+      if (m) add(reading.start + m[0].length, reading.end, reading, lead, asked);
     }
     for (const tail of tails) {
       const m = tail.exec(reading.text);
-      if (m) add(reading.start, reading.start + m.index, reading.asked, Boolean(reading.own));
+      if (m) add(reading.start, reading.start + m.index, reading);
     }
   }
   return out;
@@ -368,9 +428,11 @@ function readings(text: string, strict = false): Reading[] {
 /** The command in one reading of the utterance, or null when that reading is not a command. */
 function commandIn(reading: Reading, normalized: string, original: string): Command | null {
   const text = reading.text;
+  // "Can I cancel" and "can I start over" ask about it. Claude answers, and nothing is ended or wiped.
+  const asksOnly = Boolean(reading.own);
   if (THANKS.test(text)) return { type: 'stop', thanks: true };
-  if (STOP.test(text)) return { type: 'stop' };
-  if (SKIP.test(text)) return { type: 'skip', text: original };
+  if (!asksOnly && STOP.test(text)) return { type: 'stop' };
+  if (!asksOnly && SKIP.test(text)) return { type: 'skip', text: original };
   if (REPEAT.test(text)) return { type: 'repeat' };
   // "Can you help me" opens a conversation; "help" asks what the skill can do.
   if (!reading.asked && HELP.test(text)) return { type: 'help' };
@@ -381,7 +443,9 @@ function commandIn(reading: Reading, normalized: string, original: string): Comm
     const m = pattern.exec(text);
     if (m) return { type: 'read', again: Boolean(m.groups?.again) || /again$/.test(text) };
   }
-  for (const pattern of NEW) if (pattern.test(text)) return { type: 'new' };
+  // "I want to forget everything" is about the speaker. "Forget everything" is an order, and so is "I want you to".
+  const wishful = text.startsWith('forget ') && SELF_WISH.test(normalized.slice(0, reading.start));
+  if (!asksOnly && !wishful) for (const pattern of NEW) if (pattern.test(text)) return { type: 'new' };
   for (const pattern of STATUS) if (pattern.test(text)) return { type: 'status' };
 
   if (MODEL_RESET.test(text)) return { type: 'model', choice: 'default' };
@@ -394,12 +458,15 @@ function commandIn(reading: Reading, normalized: string, original: string): Comm
     const m = pattern.exec(text);
     if (m) return emptyNote(labelFor(m.groups?.who));
   }
-  // "Can I leave a note for the mailman" asks about leaving one; "can I leave a note" asks to dictate.
-  if (reading.own) return null;
   for (const pattern of NOTE) {
+    // "I'd like to note that I disagree" is said to Claude.
+    if (reading.wish && (pattern === NOTE_THAT || pattern === NOTE_BARE)) continue;
     const m = pattern.exec(text);
     const body = m?.groups?.text?.trim();
     if (!m || !body) continue;
+    // "Can I leave a note for the mailman" asks about leaving one. Only a note for one of the
+    // user's other Claudes is dictation here: "can I leave a note for Cowork saying ...".
+    if (reading.own && !(m.groups?.who && OTHER_CLAUDE.test(m.groups.who))) continue;
     const label = labelFor(m.groups?.who);
     if (NO_NOTE_BODY.test(body)) return emptyNote(label);
     // The note is what was said, not the lower-case, unpunctuated text the patterns are matched on.
@@ -416,6 +483,7 @@ export function parseCommand(raw: string): Command {
   const text = normalize(original);
   if (!text) return { type: 'chat', text: '' };
   for (const reading of readings(text)) {
+    if (IDIOM.test(reading.text)) break;
     const command = commandIn(reading, text, original);
     if (command) return command;
   }

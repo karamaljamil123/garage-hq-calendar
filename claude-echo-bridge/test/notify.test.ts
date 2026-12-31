@@ -191,6 +191,22 @@ describe('Claude Code hook notices', () => {
     expect((await deps.store.listMessages({ undeliveredOnly: true })).map((m) => m.text)).toEqual(['Claude Code is waiting for you in site.', 'Claude Code is waiting for you in site.']);
   });
 
+  it('tell sessions apart by an id with spaces in it just as well', async () => {
+    for (const id of ['nightly build on server 1 run 7', 'my  session', 'my\tsession', ' padded ']) {
+      const named = { session_id: id, cwd: '/work/site' };
+      const deps = makeDeps();
+      await post(deps, { ...named, hook_event_name: 'Stop', last_assistant_message: 'Deployed.' });
+      deps.tick(60_000);
+      await post(deps, { ...named, hook_event_name: 'Notification', notification_type: 'idle_prompt', message: 'Claude is waiting for your input' });
+      expect((await deps.store.listMessages()).map((m) => m.text), id).toEqual(['Claude Code finished in site. Deployed.']);
+
+      const quiet = makeDeps();
+      await post(quiet, { ...named, hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' }, '?events=notification');
+      await post(quiet, { ...named, hook_event_name: 'Stop' }, '?events=notification');
+      expect(await quiet.store.listMessages({ undeliveredOnly: true }), id).toEqual([]);
+    }
+  });
+
   it('withdraw a "needs your approval" notice once the session has moved on, even when "finished" is not announced', async () => {
     const only = '?events=notification';
     const approval = { ...event, hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' };

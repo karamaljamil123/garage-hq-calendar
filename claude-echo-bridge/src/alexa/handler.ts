@@ -109,6 +109,8 @@ const QUESTION_TTL_MS = 24 * 60 * 60 * 1000;
 const PENDING_LOST_MS = 45_000;
 /** The unread rest of an answer is kept this long; after that "continue" is a new request. */
 const PENDING_KEEP_MS = 30 * 60_000;
+/** How a part of an answer ends while more of it is kept. */
+const CONTINUE_INVITE = /\s*(?:There is more\. )?Say continue (?:for more|to hear the rest)\.$/;
 /** Most of an answer that is kept for "continue" (about five spoken stretches). */
 const PENDING_CHARS = 12_000;
 const CAME_UP_EMPTY = 'Sorry, I came up empty on that one. Try asking again.';
@@ -268,6 +270,9 @@ async function tellWaiting(ctx: Ctx, again: boolean): Promise<Turn | null> {
       (m) => m.kind === 'message' && m.deliveredAt !== undefined && now - m.deliveredAt < QUESTION_TTL_MS,
     );
     messages = recent.slice(-3);
+    // A replay has no "read my messages" for what does not fit, so keep the newest that do.
+    const size = () => messages.reduce((n, m) => n + describeMessage(m, now, true, false).length, 0);
+    while (messages.length > 1 && size() > MESSAGE_BUDGET) messages.shift();
     replay = messages.length > 0;
   }
   if (expired.length) await store.markDelivered(expired.map((m) => m.id));
@@ -437,7 +442,7 @@ async function onIntent(ctx: Ctx): Promise<Turn> {
 
   // Only free speech can be a spoken "stop": the words of a note ("tell Claude Code to stop") or
   // of "my answer is cancel" are content to pass on.
-  if (HARD_STOP_INTENTS.has(name) || (said && isFreeText(name) && isHardStop(said))) {
+  if (HARD_STOP_INTENTS.has(name) || (said && isFreeText(name) && (isHardStop(said) || closesSkill(said, skillName(ctx.deps.env))))) {
     if (awaiting?.kind === 'answer') {
       const question = await ctx.deps.store.getMessage(awaiting.id);
       if (question && question.answeredAt === undefined) {
@@ -467,7 +472,13 @@ async function onIntent(ctx: Ctx): Promise<Turn> {
   if (offer === 'read' && heard.type === 'continue') heard = { type: 'read', again: false };
   // After Claude asked something, "no" and friends are an answer for Claude, not a goodbye.
   if (heard.type === 'stop' && !heard.thanks && ctx.state.asked && said) heard = { type: 'chat', text: sentenceCase(said) };
-  return run(ctx, heard);
+  // "Later" and "not now" turn an offer down. What was offered stays where it is.
+  if (offer && heard.type === 'skip') return { say: ['Okay.'], keepLastSpeech: true };
+  const turn = await run(ctx, heard);
+  // A turn that only answered an aside (repeat, help, status, something not understood) leaves the offer standing.
+  const aside =
+    heard.type === 'repeat' || heard.type === 'help' || heard.type === 'unheard' || heard.type === 'status' || (heard.type === 'model' && !heard.choice);
+  return aside && offer && !turn.offer && !turn.awaiting && !turn.end ? { ...turn, offer } : turn;
 }
 
 /**
@@ -521,7 +532,11 @@ async function run(ctx: Ctx, heard: Heard): Promise<Turn> {
     }
     case 'repeat': {
       const conv = await deps.store.getConversation(userKey);
-      return { say: [conv.lastSpeech || "I haven't said anything yet."], keepLastSpeech: true };
+      const last = conv.lastSpeech || "I haven't said anything yet.";
+      if (!CONTINUE_INVITE.test(last)) return { say: [last], keepLastSpeech: true };
+      // Only invite "continue" again while the rest is still kept.
+      const kept = conv.pending && !(conv.pending.done && deps.now() - conv.pending.startedAt > PENDING_KEEP_MS);
+      return kept ? { say: [last], keepLastSpeech: true, offer: 'continue' } : { say: [last.replace(CONTINUE_INVITE, '')], keepLastSpeech: true };
     }
     case 'status':
       return status(ctx);
@@ -562,7 +577,7 @@ async function onNoteBody(ctx: Ctx, name: string, said: string | null, label: st
     const command = parseCommand(said);
     if (command.type === 'stop' || command.type === 'skip') return { say: ['Okay, no note taken.'] };
     if (command.type === 'repeat') return askForNote(label);
-    if (command.type === 'help') return askForNote(label, NOTE_HELP);
+    if (command.type === 'help' || UNSURE.test(normalize(said))) return askForNote(label, NOTE_HELP);
     // "Take a note buy milk" said twice over is still one note, "Buy milk".
     if (command.type === 'note') {
       if (!command.text) return askForNote(command.label ?? label);
@@ -594,7 +609,7 @@ async function onAnswer(ctx: Ctx, id: string, name: string, said: string | null)
   if (name === 'AMAZON.RepeatIntent' || (said && parseCommand(said).type === 'repeat')) {
     return { ...askQuestion(question), keepLastSpeech: true };
   }
-  if (name === 'AMAZON.HelpIntent' || (said && isFreeText(name) && parseCommand(said).type === 'help')) {
+  if (name === 'AMAZON.HelpIntent' || (said && isFreeText(name) && (parseCommand(said).type === 'help' || UNSURE.test(normalize(said))))) {
     return { say: [`Just say your answer for ${from}, or say skip. ${ANSWER_HELP}`], awaiting: { kind: 'answer', id }, keepLastSpeech: true };
   }
   if (!said) {
@@ -666,7 +681,20 @@ function remaining(ctx: Ctx): number {
 }
 
 const HOLDING = ['One moment.', 'Let me think.', 'Give me a second.'];
-const AFFIRMATIVE = /^(?:yes|yeah|yep|yup|sure|ok|okay|please|yes please|alright|all right|do it)$/;
+/**
+ * Asked while an answer or a note is being waited for, these ask how that works. At any other time
+ * they are for Claude ("what should I say" about a speech, a letter, a difficult talk).
+ */
+const UNSURE = /^(?:what (?:do|should|can|shall) i (?:say|do|answer)|how do i (?:answer|reply|respond))(?: now| here)?$/;
+
+/** "Close Garage Helper": the skill's own name, whatever it was set to. */
+function closesSkill(said: string, title: string): boolean {
+  const words = normalize(said).replace(/^(?:please|ok|okay|alexa) /, '').replace(/ (?:please|now)$/, '');
+  const name = normalize(title);
+  return Boolean(name) && ['exit', 'close', 'quit', 'leave', 'stop', 'end'].some((verb) => words === `${verb} ${name}` || words === `${verb} the ${name}`);
+}
+
+const AFFIRMATIVE = /^(?:yes|yeah|yep|yup|sure|ok|okay|please|yes please|alright|all right|do it|please do|yes do|yes please do|of course|absolutely|definitely|uh huh|mhm+|mm+ ?hm+|m hm+)$/;
 
 /** Says a short holding phrase through Alexa's progressive response API while Claude works. */
 async function sendHolding(ctx: Ctx): Promise<void> {

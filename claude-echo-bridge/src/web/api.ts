@@ -1,5 +1,5 @@
 import { firstSentences, toSpeakable } from '../alexa/speech';
-import { sayOnEcho } from '../bridge';
+import { notesToLeave, sayOnEcho } from '../bridge';
 import type { Deps } from '../types';
 import { errorMessage, json, readBodyCapped } from '../util';
 import { buildStatus } from './status';
@@ -56,14 +56,17 @@ export async function apiStatus(deps: Deps): Promise<Response> {
 }
 
 /** GET /api/inbox            look at voice notes without collecting them
- *  GET /api/inbox?collect=1  return the new ones and mark them collected */
+ *  GET /api/inbox?collect=1  return the new ones and mark them collected
+ *  A note addressed to one Claude is collected only with ?from= naming that Claude. */
 export async function apiInbox(deps: Deps, url: URL): Promise<Response> {
   const collect = url.searchParams.get('collect') === '1';
+  const reader = url.searchParams.get('from')?.trim() || 'Bridge API';
   const notes = await deps.store.takeNotes({
     peek: !collect,
     includeRead: url.searchParams.get('all') === '1',
     limit: 50,
-    reader: url.searchParams.get('from')?.trim() || 'Bridge API',
+    reader,
+    leave: notesToLeave(reader),
   });
   return json({ notes });
 }
@@ -99,7 +102,9 @@ export async function apiNewPairingCode(deps: Deps): Promise<Response> {
 
 function projectName(cwd: string): string {
   const parts = cwd.split(/[\\/]+/).filter(Boolean);
-  return toSpeakable((parts[parts.length - 1] ?? '').replace(/[-_.]+/g, ' ')).slice(0, 60);
+  return toSpeakable((parts[parts.length - 1] ?? '').replace(/[-_.]+/g, ' '))
+    .slice(0, 60)
+    .trim();
 }
 
 interface HookMessage {
@@ -180,7 +185,9 @@ export async function apiHook(deps: Deps, request: Request, url: URL): Promise<R
   try {
     // One waiting notice per session: the newest state replaces an unheard older one, so
     // "needs your approval" is not read out after that session has already finished.
-    const session = str(event.session_id).slice(0, 24) || projectName(str(event.cwd)) || 'session';
+    // Tidied the way the store tidies a tag, so that the comparisons below see what was stored.
+    const tidy = (value: string) => value.replace(/\s+/g, ' ').trim();
+    const session = tidy(tidy(str(event.session_id)).slice(0, 24)) || tidy(projectName(str(event.cwd))) || 'session';
     let tag = name === 'SubagentStop' ? `hook:${session}:helper` : `hook:${session}`;
     const unheard = (text: string) => (m: { tag?: string; text: string; deliveredAt?: number }) =>
       m.tag === tag && m.deliveredAt === undefined && m.text.startsWith(text);

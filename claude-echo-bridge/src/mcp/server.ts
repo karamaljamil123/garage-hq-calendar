@@ -1,7 +1,6 @@
 import { createMcpHandler, McpServer, preloadSchemas } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
-import { NOTE_LABELS } from '../alexa/commands';
-import { sayOnEcho } from '../bridge';
+import { notesToLeave, sayOnEcho } from '../bridge';
 import type { Deps, OutboxMessage } from '../types';
 import { ago, errorMessage, skillName } from '../util';
 import { buildStatus, describeStatus } from '../web/status';
@@ -51,21 +50,6 @@ export function defaultSender(request: Request | undefined): string {
 
 /** "For Cowork: " -> "Cowork". */
 const addressee = (label: string) => label.replace(/^For |: $/g, '');
-
-/**
- * The labels of notes this caller leaves uncollected, because they are addressed to another Claude.
- * A caller that does not say which Claude it is leaves every addressed note.
- */
-export function notesToLeave(caller: string): string[] {
-  const mine = /^\s*(?:claude[-_ ]?)?co[-_ ]?work/i.test(caller)
-    ? NOTE_LABELS.cowork
-    : /\bclaude[-_ ]?code\b/i.test(caller)
-      ? NOTE_LABELS.code
-      : /\bco[-_ ]?work/i.test(caller)
-        ? NOTE_LABELS.cowork
-        : null;
-  return Object.values(NOTE_LABELS).filter((label) => label !== mine);
-}
 
 type QuestionState =
   | { status: 'unknown' }

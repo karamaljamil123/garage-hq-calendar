@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readBodyCapped } from '../src/util';
-import { apiNewPairingCode, apiSay, apiStatus, apiUnpair } from '../src/web/api';
+import { apiInbox, apiNewPairingCode, apiSay, apiStatus, apiUnpair } from '../src/web/api';
 import { TEST_SKILL_ID } from './helpers/alexa-requests.mjs';
 import { makeDeps } from './helpers/deps';
 
@@ -82,5 +82,38 @@ describe('HTTP API', () => {
     expect((await apiNewPairingCode(fixed)).status).toBe(409);
     expect((await fixed.store.getMeta()).ownerUserId).toBe('amzn1.ask.account.OWNER');
     expect(await (await apiUnpair(fixed)).json()).toMatchObject({ note: 'ALEXA_SKILL_ID is set, so that skill stays the only one accepted.' });
+  });
+});
+
+describe('GET /api/inbox', () => {
+  const inbox = async (deps: ReturnType<typeof makeDeps>, query: string) => {
+    const res = await apiInbox(deps, new URL(`https://b.test/api/inbox${query}`));
+    return ((await res.json()) as { notes: Array<{ text: string; readAt?: number; readBy?: string }> }).notes;
+  };
+  const three = async () => {
+    const deps = makeDeps();
+    for (const text of ['Buy oat milk', 'For Cowork: Draft the email', 'For Claude Code: Rerun the tests']) await deps.store.addNote(text);
+    return deps;
+  };
+
+  it('looks without collecting', async () => {
+    const deps = await three();
+    expect(await inbox(deps, '')).toHaveLength(3);
+    expect(await deps.store.countUnreadNotes()).toBe(3);
+  });
+
+  it('collects only the notes addressed to nobody when the caller does not say which Claude it is', async () => {
+    const deps = await three();
+    expect((await inbox(deps, '?collect=1')).map((n) => n.text)).toEqual(['Buy oat milk', 'For Cowork: Draft the email', 'For Claude Code: Rerun the tests']);
+    const after = await inbox(deps, '?all=1');
+    expect(after.map((n) => n.readBy)).toEqual(['Bridge API', undefined, undefined]);
+  });
+
+  it('collects a note addressed to one Claude for that Claude alone', async () => {
+    const deps = await three();
+    await inbox(deps, '?collect=1&from=Claude%20Code');
+    expect((await inbox(deps, '?all=1')).map((n) => n.readBy)).toEqual(['Claude Code', undefined, 'Claude Code']);
+    expect((await inbox(deps, '?collect=1&from=Cowork')).map((n) => n.text)).toEqual(['For Cowork: Draft the email']);
+    expect(await deps.store.countUnreadNotes()).toBe(0);
   });
 });

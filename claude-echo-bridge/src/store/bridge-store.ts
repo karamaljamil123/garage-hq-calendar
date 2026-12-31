@@ -179,14 +179,20 @@ export class BridgeStore implements BridgeStoreApi {
   ): Promise<InboxNote[]> {
     const all = await this.inbox();
     const limit = Math.max(1, Math.min(opts.limit ?? 20, LIMITS.inbox));
-    const picked = (opts.includeRead ? all : all.filter((n) => n.readAt === undefined)).slice(-limit);
+    // A note addressed to another Claude stays new for that Claude.
+    const kept = (n: InboxNote) => n.readAt === undefined && (opts.leave?.some((prefix) => n.text.startsWith(prefix)) ?? false);
+    const pool = opts.includeRead ? all : all.filter((n) => n.readAt === undefined);
+    // The caller's own notes first: the ones it has to leave must not crowd them out of the list.
+    const own = pool.filter((n) => !kept(n)).slice(-limit);
+    const room = limit - own.length;
+    const others = room > 0 ? pool.filter(kept).slice(-room) : [];
+    const picked = pool.filter((n) => own.includes(n) || others.includes(n));
     // Copy before mutating so callers see the state as it was when they asked (unread stays visible as unread).
     const result = picked.map((n) => ({ ...n }));
     if (!opts.peek) {
       let changed = false;
       for (const n of picked) {
-        // A note addressed to another Claude stays new for that Claude.
-        if (n.readAt === undefined && !opts.leave?.some((prefix) => n.text.startsWith(prefix))) {
+        if (n.readAt === undefined && !kept(n)) {
           n.readAt = this.now();
           if (opts.reader) n.readBy = clip(opts.reader, LIMITS.fromChars);
           changed = true;

@@ -356,7 +356,10 @@ describe('voice commands', () => {
   it.each(["what's the status", 'is the bridge working', 'which claude is this', 'what version are you'])('"%s" also reports status', (said) =>
     expect(type(said)).toBe('status'),
   );
-  it.each(['what are the commands', 'what do i say', 'i need help', 'instructions'])('"%s" also gives help', (said) => expect(type(said)).toBe('help'));
+  it.each(['what are the commands', 'what can i say', 'what can i ask you', 'i need help', 'instructions', 'list the commands', 'what commands can i use', 'how do i answer a question'])(
+    '"%s" also gives help',
+    (said) => expect(type(said)).toBe('help'),
+  );
   it.each(['skip that one', 'skip this one', 'skip for now', 'next question', 'ask me again later'])('"%s" also skips', (said) => {
     expect(parseCommand(said)).toEqual({ type: 'skip', text: said });
     expect(isSkip(said)).toBe(true);
@@ -420,3 +423,160 @@ describe('voice commands', () => {
     expect(before.map((command) => command.type)).toEqual(['stop', 'read', 'note', 'model', 'chat']);
   });
 });
+
+describe('everyday phrases that only look like commands', () => {
+  const chat = (said: string) => expect(parseCommand(said), said).toEqual({ type: 'chat', text: said });
+
+  it('hears "uh huh" as a yes for Claude, not as "huh?"', () => {
+    for (const said of ['uh huh', 'Uh-huh', 'uh huh yes']) chat(said);
+    expect(type('uh stop')).toBe('stop');
+    expect(type('huh')).toBe('repeat');
+  });
+
+  it('leaves questions about what to say or do to Claude', () => {
+    for (const said of ['what should i say', 'what do i say', 'what can i do', 'what should i say now', 'what can i do now', 'how do i answer', 'what can you say about it']) chat(said);
+  });
+
+  it('does not take a poem or "back to normal" for a model', () => {
+    for (const said of [
+      'go back to normal', 'back to normal', 'switch back to normal', 'go back to the usual', 'use the usual', 'change to normal',
+      'go back to the haiku', 'back to the fable', 'use a sonnet instead', 'use a haiku', 'change to a sonnet', 'switch back to the sonnet', 'use the opus',
+      "i'd like to use a sonnet", 'can you change to a haiku',
+    ]) chat(said);
+    for (const [said, choice] of [
+      ['use haiku', 'haiku'], ['back to haiku', 'haiku'], ['switch to the haiku model', 'haiku'], ['use the sonnet one', 'sonnet'], ['go back to sonnet', 'sonnet'],
+      ['use the default', 'default'], ['back to the default', 'default'], ['use the normal model', 'default'], ['go back to the usual one', 'default'],
+      ['switch to the regular model', 'default'], ['use haiku from now on', 'haiku'], ['use haiku for this', 'haiku'], ['try opus', 'opus'], ['go with opus', 'opus'],
+      ['use the fast one', 'haiku'], ['use the fastest', 'haiku'],
+    ] as const) {
+      expect(parseCommand(said), said).toEqual({ type: 'model', choice });
+    }
+  });
+
+  it('knows a saying from a command', () => {
+    for (const said of ['you can say that again', 'just finished', 'just enough', 'just done']) chat(said);
+    expect(type('just stop')).toBe('stop');
+    expect(type('you can stop now')).toBe('stop');
+    expect(type('say that again')).toBe('repeat');
+  });
+
+  it('answers "can I ..." instead of ending or wiping the conversation', () => {
+    for (const said of ['can i cancel', 'can i quit', 'could i stop', 'can i delete my history', 'can i start over', 'may i skip that', 'can i pass']) chat(said);
+    for (const said of ['i want to forget everything', 'i need to forget this conversation', "okay i'd like to forget everything"]) chat(said);
+    for (const said of ['forget everything', 'i want you to forget everything', "let's forget everything", 'can we forget this conversation']) expect(type(said), said).toBe('new');
+    expect(type("let's start over")).toBe('new');
+    expect(type('i want to clear my history')).toBe('new');
+    expect(type('can you stop')).toBe('stop');
+    // What it asks for is harmless, so "can I" is a polite way to ask.
+    expect(parseCommand('can i leave a note')).toEqual({ type: 'note', text: '' });
+    expect(parseCommand('can i hear my messages')).toEqual({ type: 'read', again: false });
+    expect(parseCommand('can i use opus')).toEqual({ type: 'model', choice: 'opus' });
+  });
+
+  it('takes "can I tell Claude Code ..." as a note, but not a note for somebody it cannot reach', () => {
+    expect(parseCommand('can i tell claude code to run the tests')).toEqual(note('For Claude Code: Run the tests'));
+    expect(parseCommand('can i leave a note for cowork saying draft the summary')).toEqual(note('For Cowork: Draft the summary'));
+    expect(parseCommand('can i tell claude code something')).toEqual({ type: 'note', text: '', label: 'For Claude Code: ' });
+    for (const said of ['can i leave a note for the mailman', 'can i take a note of the address', 'can i tell claude a secret']) chat(said);
+  });
+
+  it('hears "I\'d like to note that ..." as a turn of phrase', () => {
+    for (const said of ['i want to note that i disagree', "i'd like to note that the figures are from 2019", "let's note that for later"]) chat(said);
+    expect(parseCommand('note that the gate is open')).toEqual(note('The gate is open'));
+    expect(parseCommand("i'd like to take a note buy milk")).toEqual(note('Buy milk'));
+  });
+
+  it('leaves "did I miss anything" to Claude, who may have been asked about a list', () => {
+    chat('did i miss anything');
+    expect(type('what did i miss')).toBe('read');
+  });
+});
+
+describe('more ways of saying the commands', () => {
+  it.each(['yes please continue', 'go on then', 'next part', 'next one', 'the rest of it', 'continue on', 'so continue', 'please do continue', 'yes please go on', 'and', 'do tell me more'])(
+    '"%s" continues',
+    (said) => expect(parseCommand(said)).toEqual({ type: 'continue', text: said }),
+  );
+
+  it.each([
+    'read my messages to me', 'read them to me', 'read them out', 'read my messages out loud', 'read my messages for me', 'my messages', 'check my inbox', 'inbox',
+    "what's in my inbox", 'go ahead and read my messages', 'yes read them', 'yes please read my messages', 'read all of my messages', 'read them all',
+  ])('"%s" reads the messages', (said) => expect(parseCommand(said)).toEqual({ type: 'read', again: false }));
+
+  it('reads again however "again" is wrapped', () => {
+    for (const said of ['read them to me again', 'read my messages out loud again', 'yes read them again', 'read them once more', 'read them one more time']) expect(parseCommand(said), said).toEqual({ type: 'read', again: true });
+  });
+
+  it.each(['stop stop', 'stop stop stop', 'no stop', 'no no stop', "that's all for today", "that's all i need", 'i have to go', 'gotta go', 'can we stop for today'])('"%s" ends the session', (said) =>
+    expect(parseCommand(said)).toEqual({ type: 'stop' }),
+  );
+
+  it('ends on a doubled "stop" even while a question waits, but not on "no stop"', () => {
+    expect(isHardStop('stop stop')).toBe(true);
+    expect(isHardStop('Stop, stop, stop!')).toBe(true);
+    expect(isHardStop('no stop')).toBe(false);
+    expect(isHardStop('just finished')).toBe(false);
+    expect(isHardStop('just stop')).toBe(true);
+  });
+
+  it.each(['status report', 'give me the status', 'check status', 'the status', "what's the status"])('"%s" reports status', (said) => expect(type(said)).toBe('status'));
+
+  it('finds "my answer is" behind a filler word', () => {
+    expect(explicitAnswer('okay my answer is yes')).toBe('yes');
+    expect(explicitAnswer('Um, my answer is the blue one')).toBe('the blue one');
+    expect(explicitAnswer('So, well, my answer is stop')).toBe('stop');
+    expect(explicitAnswer('Claude, my answer is cancel')).toBe('cancel');
+    expect(explicitAnswer('alexa my answer is no')).toBe('no');
+    expect(explicitAnswer('i think my answer is yes')).toBeNull();
+    expect(explicitAnswer('okay so')).toBeNull();
+  });
+});
+
+describe('the words of a note', () => {
+  it('keeps a first word that starts with a letter or sign the patterns do not know', () => {
+    expect(parseCommand('take a note Émile called about the invoice')).toEqual(note('Émile called about the invoice'));
+    expect(parseCommand('remember that Åsa has the spare key')).toEqual(note('Åsa has the spare key'));
+    expect(parseCommand('tell Claude Code Ünal.ts fails to compile')).toEqual(note('For Claude Code: Ünal.ts fails to compile'));
+    expect(parseCommand('take a note .5 mg twice a day')).toEqual(note('.5 mg twice a day'));
+    expect(parseCommand('take a note -5 degrees outside')).toEqual(note('-5 degrees outside'));
+    expect(parseCommand('take a note ½ cup of flour')).toEqual(note('½ cup of flour'));
+    expect(parseCommand('take a note: ½ cup of flour')).toEqual(note('½ cup of flour'));
+    expect(parseCommand('take a note 東京 trip on friday')).toEqual(note('東京 trip on friday'));
+    expect(parseCommand('tell Claude Code ¿dónde está el archivo?')).toEqual(note('For Claude Code: ¿dónde está el archivo?'));
+  });
+
+  it('keeps a last word like that as well, and still drops what only separates', () => {
+    expect(parseCommand('take a note call José')).toEqual(note('Call José'));
+    expect(parseCommand('take a note visit 東京')).toEqual(note('Visit 東京'));
+    expect(parseCommand('take a note: buy milk — and eggs —')).toEqual(note('Buy milk — and eggs'));
+    expect(parseCommand('take a note - 5 degrees')).toEqual(note('5 degrees'));
+    expect(parseCommand('take a note… well, buy milk')).toEqual(note('Well, buy milk'));
+    expect(parseCommand(`take a note buy milk${' -'.repeat(3000)}`)).toEqual(note('Buy milk'));
+  });
+
+  it('keeps "of course", "that is ..." and "to do list" whole', () => {
+    expect(parseCommand('take a note of course I will attend')).toEqual(note('Of course I will attend'));
+    expect(parseCommand('take a note that is wrong')).toEqual(note('That is wrong'));
+    expect(parseCommand('note that that is wrong')).toEqual(note('That is wrong'));
+    expect(parseCommand('tell claude code that was the wrong branch')).toEqual(note('For Claude Code: That was the wrong branch'));
+    expect(parseCommand('take a note to do list for monday eggs and milk')).toEqual(note('To do list for monday eggs and milk'));
+    // The link words of the command itself still go.
+    expect(parseCommand('take a note that the gate is open')).toEqual(note('The gate is open'));
+    expect(parseCommand('take a note to call the bank')).toEqual(note('Call the bank'));
+    expect(parseCommand('take a note of the address 12 high street')).toEqual(note('The address 12 high street'));
+    expect(parseCommand('tell claude code that it works')).toEqual(note('For Claude Code: It works'));
+  });
+
+  it('asks for the note when a command stops before it', () => {
+    for (const said of ['tell claude code', 'tell claude code to', 'let claude code know', 'leave a note for claude code saying', 'i want to tell claude code something', 'i want to ask claude code a question', 'message claude code', 'ask claude code']) {
+      expect(parseCommand(said), said).toEqual({ type: 'note', text: '', label: 'For Claude Code: ' });
+    }
+    for (const said of ['tell cowork that', 'ping cowork', 'let cowork know']) expect(parseCommand(said), said).toEqual({ type: 'note', text: '', label: 'For Cowork: ' });
+    for (const said of ['note for claude', 'make a note of that for me', 'can you make a note of that for me', 'note this', 'note it', 'take a note that', 'make a note for later', 'remember this for later', 'tell my claudes']) {
+      expect(parseCommand(said), said).toEqual({ type: 'note', text: '' });
+    }
+    for (const said of ['something', 'to', 'for later', 'of that for me', 'saying']) expect(isEmptyNote(said), said).toBe(true);
+    for (const said of ['something is wrong with the build', 'for later use the blue one', 'it works']) expect(isEmptyNote(said), said).toBe(false);
+  });
+});
+

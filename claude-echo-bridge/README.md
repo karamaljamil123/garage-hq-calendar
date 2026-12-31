@@ -131,7 +131,7 @@ Start with "Alexa, open Claude Bridge". After that the microphone stays open and
 | "use haiku", "use sonnet", "use opus", "use fable" | Switches the model. "Use the default" switches back. |
 | "status" | Says whether the bridge is connected and which model it is using. |
 | "help" | Says the main ones. |
-| "stop", "goodbye", "that's all" | Ends the session. |
+| "stop", "goodbye", "that's all", "close Claude Bridge" | Ends the session. |
 
 When it is not clear that you meant one of these, your words go to Claude, which knows the commands and can tell you how to say them. So "write a message to my landlord about the heating" is something Claude drafts for you; it becomes a note only when you name one of your Claudes ("write a note for Claude Code …").
 
@@ -256,7 +256,7 @@ curl -X POST https://YOUR-BRIDGE/api/say -H "Authorization: Bearer YOUR-TOKEN" \
 | --- | --- |
 | `POST /api/say` | Queue a message or, with `"question": true`, a question. Returns its id. |
 | `GET /api/messages/<id>` | A message or question, including a spoken answer. |
-| `GET /api/inbox` | Voice notes. `?collect=1` marks them collected, `?all=1` includes older ones. |
+| `GET /api/inbox` | Voice notes. `?collect=1` marks them collected, `?all=1` includes older ones. A note addressed to Claude Code or Cowork is collected only by a caller that says it is that one (`?from=Claude%20Code`); for any other caller it stays new. |
 | `GET /api/status` | The same information as the dashboard, as JSON, without the pairing code. |
 | `POST /api/unpair` | Forget the paired Alexa skill. The dashboard then shows a new pairing code. |
 | `POST /api/pairing-code` | Issue a new pairing code, while no skill is paired. |

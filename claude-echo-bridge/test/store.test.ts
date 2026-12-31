@@ -117,6 +117,24 @@ describe('bridge store', () => {
     expect(await store.countUnreadNotes()).toBe(0);
   });
 
+  it('shows a caller its own new notes before the ones kept for somebody else', async () => {
+    const { store } = makeStore();
+    await store.addNote('order brake fluid');
+    await store.addNote('For Claude Code: rerun the tests');
+    for (let i = 1; i <= 20; i += 1) await store.addNote(`For Cowork: thing number ${i}`);
+    const seen = await store.takeNotes({ reader: 'Claude Code', leave: ['For Cowork: '], limit: 20 });
+    expect(seen).toHaveLength(20);
+    // Oldest first, as always: the caller's two notes, then the newest of the others.
+    expect(seen.slice(0, 3).map((n) => n.text)).toEqual(['order brake fluid', 'For Claude Code: rerun the tests', 'For Cowork: thing number 3']);
+    expect(await store.countUnreadNotes()).toBe(20);
+    // One kept note is not enough to hide an older one either.
+    const tight = makeStore().store;
+    await tight.addNote('buy milk');
+    await tight.addNote('For Cowork: draft the summary');
+    expect((await tight.takeNotes({ reader: 'Claude Code', leave: ['For Cowork: '], limit: 1 })).map((n) => n.text)).toEqual(['buy milk']);
+    expect(await tight.countUnreadNotes()).toBe(1);
+  });
+
   it('keeps a conversation per user with a bounded history', async () => {
     const { store, tick } = makeStore();
     for (let i = 0; i < LIMITS.turns; i += 1) {

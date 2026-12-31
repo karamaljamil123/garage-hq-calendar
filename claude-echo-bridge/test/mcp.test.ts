@@ -1,6 +1,7 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { describe, expect, it } from 'vitest';
-import { defaultSender, handleMcp, notesToLeave } from '../src/mcp/server';
+import { notesToLeave } from '../src/bridge';
+import { defaultSender, handleMcp } from '../src/mcp/server';
 import { makeDeps, type TestDepsOptions } from './helpers/deps';
 
 /** A real MCP client talking to the connector in-process. */

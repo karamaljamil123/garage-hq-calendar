@@ -1,3 +1,4 @@
+import { NOTE_LABELS } from './alexa/commands';
 import type { Deps, NewMessage, NotifyResult, OutboxMessage } from './types';
 import { skillName } from './util';
 
@@ -57,4 +58,19 @@ export async function sayOnEcho(deps: Deps, input: NewMessage, options: { pushIn
   }
   const notifications = await push(deps, message);
   return { message, notifications, delivery: describeDelivery(deps, message, notifications) };
+}
+
+/**
+ * The labels of notes this caller leaves uncollected, because they are addressed to another Claude.
+ * A caller that does not say which Claude it is leaves every addressed note.
+ */
+export function notesToLeave(caller: string): string[] {
+  const mine = /^\s*(?:claude[-_ ]?)?co[-_ ]?work/i.test(caller)
+    ? NOTE_LABELS.cowork
+    : /\bclaude[-_ ]?code\b/i.test(caller)
+      ? NOTE_LABELS.code
+      : /\bco[-_ ]?work/i.test(caller)
+        ? NOTE_LABELS.cowork
+        : null;
+  return Object.values(NOTE_LABELS).filter((label) => label !== mine);
 }
