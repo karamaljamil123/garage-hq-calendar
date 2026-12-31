@@ -16,7 +16,7 @@ const INSTRUCTIONS = `Echo Bridge connects you to the user's Amazon Echo smart s
 
 Use it when the user asks to be told, reminded or notified out loud, when a long task finishes and they asked to hear about it, or when you need a quick spoken decision from them while they are away from the screen.
 
-Everything you send is read aloud by a speaker, so write one to three short, plain spoken sentences: no markdown, lists, code, file paths or web addresses. Set "from" to the name of the session that is speaking (for example "Claude Code" or "Cowork") so the user knows who the message is from.
+Everything you send is read aloud by a speaker, so write one to three short, plain spoken sentences: no markdown, lists, code, file paths or web addresses. Anyone near the speaker hears it, so leave out passwords, keys and anything private. Set "from" to the name of the session that is speaking (for example "Claude Code" or "Cowork") so the user knows who the message is from.
 
 Unless the bridge has a push add-on configured, the Echo stays silent until the user says "Alexa, open Claude Bridge"; each tool result says how the message will be delivered, so tell the user that when it matters.
 
@@ -133,16 +133,23 @@ export function buildServer(deps: Deps, request?: Request): McpServer {
           .describe(
             'Optional. If an earlier message sent with the same key has not been spoken yet, this one replaces it. Use it for progress updates so they do not pile up.',
           ),
+        expires_in_minutes: z
+          .number()
+          .min(1)
+          .max(10080)
+          .optional()
+          .describe('Optional. For news that goes stale: if nobody has heard the message after this many minutes, it is dropped instead of being read out late.'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    ({ text, from: who, urgent: isUrgent, replace_key: key }) =>
+    ({ text, from: who, urgent: isUrgent, replace_key: key, expires_in_minutes: expires }) =>
       tool(async () => {
         const result = await sayOnEcho(deps, {
           text,
           from: who?.trim() || sender,
           urgent: isUrgent ?? false,
           ...(key?.trim() ? { tag: `key:${key.trim()}` } : {}),
+          ...(expires ? { ttlMs: expires * 60_000 } : {}),
         });
         return `Message ${result.message.id} from "${result.message.from}". ${result.delivery}`;
       }),

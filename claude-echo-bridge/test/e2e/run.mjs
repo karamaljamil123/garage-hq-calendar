@@ -3,7 +3,7 @@
 // for the Claude API. Run with:  npm run e2e
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -321,21 +321,50 @@ try {
     assert.match(status.lastError.message, /401/);
   });
 
-  await step('Claude Code hooks become spoken notices, and repeats replace each other', async () => {
+  await step('Claude Code hooks become spoken notices, one per session, newest state only', async () => {
     const hook = (event) => fetch(`${BASE}/hook/${TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(event) });
-    const stop = { hook_event_name: 'Stop', session_id: 'abc123', cwd: '/home/me/code/shop-backend' };
-    assert.deepEqual(await (await hook({ ...stop, last_assistant_message: 'First draft is done.' })).json(), {});
-    await hook({ ...stop, last_assistant_message: 'I fixed the failing test in `cart.ts` and pushed the branch. Details: https://example.com/pr/1' });
-    await hook({ hook_event_name: 'Notification', notification_type: 'permission_prompt', session_id: 'abc123', cwd: '/home/me/code/shop-backend', message: 'Claude needs your permission to use Bash' });
-    await hook({ hook_event_name: 'PreToolUse', session_id: 'abc123', cwd: '/x' });
+    const shop = { session_id: 'abc123', cwd: '/home/me/code/shop-backend' };
+    await hook({ ...shop, hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' });
+    assert.deepEqual(await (await hook({ ...shop, hook_event_name: 'Stop', last_assistant_message: 'First draft is done.' })).json(), {});
+    await hook({ ...shop, hook_event_name: 'Stop', last_assistant_message: 'I fixed the failing test in `cart.ts` and pushed the branch. Details: https://example.com/pr/1' });
+    await hook({ session_id: 'zzz999', cwd: '/home/me/code/website', hook_event_name: 'Notification', notification_type: 'idle_prompt', message: 'Claude is waiting for your input' });
+    await hook({ ...shop, hook_event_name: 'PreToolUse' });
     const header = await fetch(`${BASE}/hook`, { method: 'POST', headers: { ...authed, 'content-type': 'application/json' }, body: 'not json' });
     assert.equal(header.status, 200);
     const opened = await alexa(launch());
     assert.match(opened.speech, /You have 2 new messages\./);
-    assert.match(opened.speech, /First, from Claude Code, just now\. Claude Code needs your approval in shop backend\. Claude needs your permission to use Bash/);
     assert.match(opened.speech, /Claude Code finished in shop backend\. I fixed the failing test in cart\.ts and pushed the branch\./);
+    assert.match(opened.speech, /Claude Code is waiting for you in website\./);
     assert.ok(!opened.speech.includes('First draft'), 'the older notice should have been replaced');
+    assert.ok(!opened.speech.includes('needs your approval'), 'a session that has finished no longer needs approval');
     assert.ok(!opened.speech.includes('https://'), 'web addresses should not be read out');
+  });
+
+  await step('the Claude Code plugin: its own hook command line delivers a notice', async () => {
+    const hooks = JSON.parse(readFileSync(path.join(root, 'integrations/claude-code/hooks/hooks.json'), 'utf8')).hooks;
+    const settings = { bridge_url: BASE, bridge_token: TOKEN, announce: 'notification,stop' };
+    const fill = (text, values) => text.replace(/\$\{user_config\.(\w+)\}/g, (_m, key) => values[key]);
+    const run = (entry, values, event) =>
+      new Promise((resolve, reject) => {
+        const child = spawn(entry.command, entry.args.map((arg) => fill(arg, values)), { stdio: ['pipe', 'pipe', 'pipe'] });
+        let stdout = '';
+        child.stdout.on('data', (chunk) => (stdout += chunk));
+        child.on('error', reject);
+        child.on('close', (code) => resolve({ code, stdout }));
+        child.stdin.end(JSON.stringify(event));
+      });
+    for (const name of ['Notification', 'Stop']) assert.equal(hooks[name][0].hooks[0].command, 'curl');
+    const event = { hook_event_name: 'Stop', session_id: 'plugin-1', cwd: '/home/me/code/plugin-test', last_assistant_message: 'Done from the plugin.' };
+    const sent = await run(hooks.Stop[0].hooks[0], settings, event);
+    assert.equal(sent.code, 0);
+    assert.equal(sent.stdout.trim(), '{}');
+    const refused = await run(hooks.Stop[0].hooks[0], { ...settings, bridge_token: 'wrong-token-0123456789' }, event);
+    assert.notEqual(refused.code, 0);
+    assert.equal(refused.stdout.trim(), '', 'a refused hook must print nothing for Claude Code to misread');
+    const silent = await run(hooks.Stop[0].hooks[0], { ...settings, announce: 'none' }, { ...event, session_id: 'plugin-2' });
+    assert.equal(silent.code, 0);
+    const opened = await alexa(launch());
+    assert.equal(opened.speech, 'Message from Claude Code, just now. Claude Code finished in plugin test. Done from the plugin. That is everything. What would you like to ask?');
   });
 
   await step('HTTP API: say, read back, inbox and dashboard', async () => {

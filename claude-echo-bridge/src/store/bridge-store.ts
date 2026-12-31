@@ -26,6 +26,9 @@ export const LIMITS = {
   fromChars: 40,
 } as const;
 
+/** How long a message that goes stale may wait: at least a minute, at most a week. */
+const TTL = { min: 60_000, max: 7 * 24 * 60 * 60 * 1000 } as const;
+
 const KEY = { outbox: 'outbox', inbox: 'inbox', meta: 'meta', latestConv: 'latest-conv' } as const;
 const convKey = (userKey: string) => `conv:${userKey}`;
 
@@ -59,8 +62,13 @@ export class BridgeStore implements BridgeStoreApi {
 
   // ---- outbox (Claude -> Echo) ---------------------------------------------
 
+  /** The outbox, minus messages that went stale before anyone heard them. */
   private async outbox(): Promise<OutboxMessage[]> {
-    return (await this.kv.get<OutboxMessage[]>(KEY.outbox)) ?? [];
+    const all = (await this.kv.get<OutboxMessage[]>(KEY.outbox)) ?? [];
+    const now = this.now();
+    const live = all.filter((m) => !(m.expiresAt !== undefined && m.deliveredAt === undefined && m.expiresAt <= now));
+    if (live.length !== all.length) await this.kv.put(KEY.outbox, live);
+    return live;
   }
 
   async addMessage(input: NewMessage): Promise<OutboxMessage> {
@@ -75,6 +83,10 @@ export class BridgeStore implements BridgeStoreApi {
       urgent: Boolean(input.urgent),
       createdAt: this.now(),
     };
+    const ttl = Number(input.ttlMs);
+    if (kind === 'message' && Number.isFinite(ttl) && ttl > 0) {
+      message.expiresAt = message.createdAt + Math.min(Math.max(ttl, TTL.min), TTL.max);
+    }
     const tag = clip(input.tag ?? '', 80);
     let all = await this.outbox();
     if (tag) {

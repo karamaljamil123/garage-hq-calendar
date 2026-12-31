@@ -1,0 +1,58 @@
+{
+  "hooks": {
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl",
+            "args": [
+              "--silent",
+              "--fail",
+              "--max-time",
+              "10",
+              "--request",
+              "POST",
+              "--header",
+              "Content-Type: application/json",
+              "--header",
+              "Authorization: Bearer ${user_config.bridge_token}",
+              "--data-binary",
+              "@-",
+              "${user_config.bridge_url}/hook?events=${user_config.announce}"
+            ],
+            "async": true,
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl",
+            "args": [
+              "--silent",
+              "--fail",
+              "--max-time",
+              "10",
+              "--request",
+              "POST",
+              "--header",
+              "Content-Type: application/json",
+              "--header",
+              "Authorization: Bearer ${user_config.bridge_token}",
+              "--data-binary",
+              "@-",
+              "${user_config.bridge_url}/hook?events=${user_config.announce}"
+            ],
+            "async": true,
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

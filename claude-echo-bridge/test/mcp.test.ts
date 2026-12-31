@@ -32,7 +32,7 @@ describe('connector', () => {
     }
     const say = tools.find((t) => t.name === 'echo_say')!;
     expect(say.inputSchema.required).toEqual(['text']);
-    expect(Object.keys(say.inputSchema.properties ?? {})).toEqual(['text', 'from', 'urgent', 'replace_key']);
+    expect(Object.keys(say.inputSchema.properties ?? {})).toEqual(['text', 'from', 'urgent', 'replace_key', 'expires_in_minutes']);
     await client.close();
   });
 
@@ -54,6 +54,15 @@ describe('connector', () => {
     await call('echo_say', { text: 'Step 2 of 3 done.', replace_key: 'deploy' });
     await call('echo_say', { text: 'Unrelated.' });
     expect((await deps.store.listMessages()).map((m) => m.text)).toEqual(['Step 2 of 3 done.', 'Unrelated.']);
+  });
+
+  it('lets a message expire when it would be stale news', async () => {
+    const { deps, call } = await connect();
+    await call('echo_say', { text: 'The build is running.', expires_in_minutes: 20 });
+    await call('echo_say', { text: 'Lunch is in the fridge.' });
+    deps.tick(21 * 60_000);
+    expect((await deps.store.listMessages({ undeliveredOnly: true })).map((m) => m.text)).toEqual(['Lunch is in the fridge.']);
+    expect((await call('echo_say', { text: 'x', expires_in_minutes: 0 })).isError).toBe(true);
   });
 
   it('reports a spoken message when a push add-on spoke it', async () => {

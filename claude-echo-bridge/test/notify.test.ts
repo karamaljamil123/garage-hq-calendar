@@ -95,6 +95,30 @@ describe('push add-ons', () => {
   });
 });
 
+describe('Claude Code hook notices', () => {
+  const event = { session_id: 's-9', cwd: '/work/site' };
+  const post = (deps: ReturnType<typeof makeDeps>, body: unknown, query = '') =>
+    apiHook(deps, new Request(`https://b.test/hook${query}`, { method: 'POST', body: JSON.stringify(body) }), new URL(`https://b.test/hook${query}`));
+
+  it('keep only the latest state of a session', async () => {
+    const deps = makeDeps();
+    await post(deps, { ...event, hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' });
+    expect((await deps.store.listMessages()).map((m) => [m.text, m.urgent])).toEqual([['Claude Code needs your approval in site. Claude needs your permission to use Bash', true]]);
+    await post(deps, { ...event, hook_event_name: 'Stop', last_assistant_message: 'Deployed.' });
+    expect((await deps.store.listMessages()).map((m) => [m.text, m.urgent])).toEqual([['Claude Code finished in site. Deployed.', false]]);
+  });
+
+  it('are dropped when nobody hears them in time', async () => {
+    const deps = makeDeps();
+    await post(deps, { ...event, hook_event_name: 'Stop' }, '?expires_in_minutes=30');
+    await post(deps, { ...event, session_id: 's-10', hook_event_name: 'Stop' });
+    deps.tick(31 * 60_000);
+    expect(await deps.store.listMessages({ undeliveredOnly: true })).toHaveLength(1);
+    deps.tick(12 * 60 * 60_000);
+    expect(await deps.store.listMessages({ undeliveredOnly: true })).toEqual([]);
+  });
+});
+
 describe('Claude Code hook events', () => {
   const base = { session_id: 's-1', cwd: '/Users/me/dev/my_shop-api' };
 
@@ -139,6 +163,8 @@ describe('Claude Code hook events', () => {
       ['Claude Code', 'Claude Code finished in my shop api. Draft two.'],
       ['Claude Code', 'Claude Code finished in my shop api. Other session.'],
     ]);
+    const notices = await deps.store.listMessages();
+    expect(notices.map((m) => m.expiresAt! - m.createdAt)).toEqual([12 * 60 * 60_000, 12 * 60 * 60_000]);
     await post({ ...base, hook_event_name: 'SubagentStop' }, '?events=subagentstop&from=Laptop');
     await post({ ...base, hook_event_name: 'Stop' }, '?events=subagentstop');
     const all = await deps.store.listMessages();

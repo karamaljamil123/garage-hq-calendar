@@ -67,6 +67,8 @@ export interface OutboxMessage {
    * (used so repeated "Claude Code finished" hooks do not pile up).
    */
   tag?: string;
+  /** Messages only: news that goes stale. If it has not been spoken by then, it is dropped unheard. */
+  expiresAt?: number;
 }
 
 /** Something the user said to the Echo that is meant for their Claudes. */
@@ -150,6 +152,8 @@ export interface NewMessage {
   kind?: 'message' | 'question';
   urgent?: boolean;
   tag?: string;
+  /** Messages only: drop it if nobody has heard it after this long. */
+  ttlMs?: number;
 }
 
 export interface BridgeStoreApi {

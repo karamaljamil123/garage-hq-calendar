@@ -21,18 +21,26 @@ async function readJson(request: Request): Promise<Record<string, unknown> | nul
 
 const str = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
-/** POST /api/say  {"text": "...", "from": "My script", "urgent": false, "question": false, "replace_key": "..."} */
+/** Minutes (from JSON or a query string) as milliseconds; undefined when absent or not a positive number. */
+function minutes(value: unknown): number | undefined {
+  const n = typeof value === 'string' && value.trim() ? Number(value) : value;
+  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n * 60_000 : undefined;
+}
+
+/** POST /api/say  {"text": "...", "from": "My script", "urgent": false, "question": false, "replace_key": "...", "expires_in_minutes": 90} */
 export async function apiSay(deps: Deps, request: Request): Promise<Response> {
   const body = await readJson(request);
   const text = str(body?.text);
   if (!body || !text) return json({ ok: false, error: 'Send JSON with a "text" field, for example {"text": "The backup finished."}' }, 400);
   const key = str(body.replace_key);
+  const ttlMs = minutes(body.expires_in_minutes);
   const result = await sayOnEcho(deps, {
     text,
     from: str(body.from) || 'Bridge API',
     urgent: body.urgent === true,
     kind: body.question === true || body.kind === 'question' ? 'question' : 'message',
     ...(key ? { tag: `key:${key}` } : {}),
+    ...(ttlMs ? { ttlMs } : {}),
   });
   return json({ ok: true, id: result.message.id, kind: result.message.kind, delivery: result.delivery, push: result.notifications });
 }
@@ -104,9 +112,13 @@ export function describeHookEvent(event: Record<string, unknown>): HookMessage |
   return null;
 }
 
+/** A "finished" or "needs you" notice is old news by the next day. */
+const HOOK_NOTICE_MINUTES = 12 * 60;
+
 /**
  * POST /hook  (or /hook/<token>)  receives Claude Code hook events and queues a spoken notice.
- * Optional query: ?events=notification,stop  (default) and ?from=Claude%20Code.
+ * Optional query: ?events=notification,stop (default), ?from=Claude%20Code, and
+ * ?expires_in_minutes=720 (default; how long an unheard notice is kept).
  * Always answers 200 with {} so a hook can never block or change what Claude Code does.
  */
 export async function apiHook(deps: Deps, request: Request, url: URL): Promise<Response> {
@@ -118,13 +130,15 @@ export async function apiHook(deps: Deps, request: Request, url: URL): Promise<R
     .filter(Boolean);
   const message = event && wanted.includes(name.toLowerCase()) ? describeHookEvent(event) : null;
   if (event && message) {
-    // One waiting notice per event type and session: a newer one replaces an unheard older one.
+    // One waiting notice per session: the newest state replaces an unheard older one, so
+    // "needs your approval" is not read out after that session has already finished.
     const session = str(event.session_id).slice(0, 24) || projectName(str(event.cwd)) || 'session';
     await sayOnEcho(deps, {
       text: message.text,
       from: url.searchParams.get('from')?.trim() || 'Claude Code',
       urgent: message.urgent,
-      tag: `hook:${name}:${session}`,
+      tag: name === 'SubagentStop' ? `hook:${session}:helper` : `hook:${session}`,
+      ttlMs: minutes(url.searchParams.get('expires_in_minutes')) ?? HOOK_NOTICE_MINUTES * 60_000,
     });
   }
   return json({});

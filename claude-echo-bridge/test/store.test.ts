@@ -9,6 +9,9 @@ function makeStore() {
   return { store, tick: (ms: number) => (clock += ms), now: () => clock };
 }
 
+/** Creation time of the newest message (the fake clock's current value when it was added). */
+const store_now = (all: Array<{ createdAt: number }>) => all[all.length - 1]!.createdAt;
+
 describe('bridge store', () => {
   it('queues messages with ids, defaults and length limits', async () => {
     const { store } = makeStore();
@@ -49,6 +52,29 @@ describe('bridge store', () => {
     await store.markDelivered([second.id]);
     await store.addMessage({ text: 'Step 3 of 3', tag: 'progress' });
     expect((await store.listMessages()).map((m) => m.text)).toEqual(['Step 2 of 3', 'Step 3 of 3']);
+  });
+
+  it('drops news that went stale before anyone heard it, but never a question or something already heard', async () => {
+    const { store, tick } = makeStore();
+    const stale = await store.addMessage({ text: 'The build is running.', ttlMs: 30 * 60_000 });
+    const heard = await store.addMessage({ text: 'Heard in time.', ttlMs: 30 * 60_000 });
+    const keeps = await store.addMessage({ text: 'No expiry.' });
+    const question = await store.addMessage({ text: 'Still want this?', kind: 'question', ttlMs: 30 * 60_000 });
+    expect(stale.expiresAt).toBe(stale.createdAt + 30 * 60_000);
+    expect(question.expiresAt).toBeUndefined();
+    await store.markDelivered([heard.id]);
+    tick(29 * 60_000);
+    expect(await store.listMessages({ undeliveredOnly: true })).toHaveLength(3);
+    tick(2 * 60_000);
+    expect((await store.listMessages()).map((m) => m.id)).toEqual([heard.id, keeps.id, question.id]);
+    expect(await store.getMessage(stale.id)).toBeNull();
+    expect(await store.cancelMessage(stale.id)).toBe(false);
+    // Limits: at least a minute, at most a week; nonsense is ignored.
+    expect((await store.addMessage({ text: 'a', ttlMs: 5 })).expiresAt).toBe(store_now(await store.listMessages()) + 60_000);
+    expect((await store.addMessage({ text: 'b', ttlMs: Number.NaN })).expiresAt).toBeUndefined();
+    expect((await store.addMessage({ text: 'c', ttlMs: -1 })).expiresAt).toBeUndefined();
+    const week = await store.addMessage({ text: 'd', ttlMs: 1e15 });
+    expect(week.expiresAt).toBe(week.createdAt + 7 * 24 * 60 * 60 * 1000);
   });
 
   it('never drops something that has not been heard yet when trimming', async () => {
