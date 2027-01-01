@@ -359,7 +359,7 @@ npm run typecheck
 npm run e2e         # runs the real Worker locally and drives it like Alexa and a Claude client would
 npm run alexa:model # rebuilds alexa/models/ from alexa/intents.json and checks Amazon's rules
 npm run alexa:deploy -- https://YOUR-BRIDGE   # creates or updates the Alexa skill (step 2, Route B)
-npm run dev         # local server; copy .dev.vars.example to .dev.vars first
+npm run dev         # local server; copy .dev.vars.example to .dev.vars first and set your own token in it
 ```
 
 Layout: `src/alexa` (voice conversation, signature check), `src/claude` (spoken answers), `src/mcp` (the connector), `src/store` (storage), `src/web` (dashboard and API), `src/notify` (push add-ons), `alexa/` (voice model), `integrations/` (Claude Code plugin).

@@ -1,6 +1,9 @@
-# Copy to .dev.vars for local development (never commit .dev.vars).
-BRIDGE_TOKEN=choose-a-long-random-string
-ANTHROPIC_API_KEY=sk-ant-...
+# Copy to .dev.vars for local development (never commit .dev.vars), then set your own token.
+# The token: at least 16 characters, using only letters, digits, - and _.
+# The placeholder below is refused on purpose, so that no bridge ever runs with a token that is printed here.
+BRIDGE_TOKEN=replace this with your own secret
+# Optional, for live spoken answers:
+ANTHROPIC_API_KEY=
 # ALEXA_SKILL_ID=amzn1.ask.skill.xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 # Only if you changed the name you say to Alexa (the skill's invocation name):
 # SKILL_NAME=Claude Bridge

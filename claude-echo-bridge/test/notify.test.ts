@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { sayOnEcho } from '../src/bridge';
 import { apiHook, describeHookEvent } from '../src/web/api';
@@ -403,6 +406,17 @@ describe('bridge token', () => {
     expect(ok('short-token')).toBe(false);
     expect(ok('exactly-16-chars')).toBe(true);
     expect(ok('  a-token-pasted-with-spaces-around  \n')).toBe(true);
+  });
+
+  it('refuses what the example settings file holds, so that a copy of it is never a working token', () => {
+    const example = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '.dev.vars.example'), 'utf8');
+    const lines = example.split('\n').filter((line) => line.trim() && !line.startsWith('#'));
+    const values = Object.fromEntries(lines.map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+    expect(Object.keys(values)).toEqual(['BRIDGE_TOKEN', 'ANTHROPIC_API_KEY']);
+    expect(values.BRIDGE_TOKEN!.length).toBeGreaterThan(0);
+    expect(ok(values.BRIDGE_TOKEN)).toBe(false);
+    // An example key would be sent to the API and fail there; an empty one reads as "no key yet".
+    expect(values.ANTHROPIC_API_KEY).toBe('');
   });
 
   it('only accepts characters that survive in a web address', () => {
