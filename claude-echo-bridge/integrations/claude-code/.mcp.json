@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "echo-bridge": {
+      "type": "http",
+      "url": "${user_config.bridge_url}/mcp/${user_config.bridge_token}"
+    }
+  }
+}

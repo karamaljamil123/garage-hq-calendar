@@ -1,0 +1,14 @@
+{
+  "name": "claude-echo-bridge",
+  "description": "Connects Claude Code to your Amazon Echo through your own Claude Echo Bridge.",
+  "owner": {
+    "name": "Claude Echo Bridge"
+  },
+  "plugins": [
+    {
+      "name": "echo-bridge",
+      "source": "./claude-code",
+      "description": "Spoken messages, spoken answers to questions, voice notes, and a spoken notice when a session finishes or needs you."
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "name": "echo-bridge",
+  "version": "1.0.0",
+  "description": "Connects Claude Code to your Amazon Echo: spoken messages, spoken answers to questions, voice notes, and a spoken notice when a session finishes or needs you.",
+  "author": {
+    "name": "Claude Echo Bridge"
+  },
+  "userConfig": {
+    "bridge_url": {
+      "type": "string",
+      "title": "Bridge address",
+      "description": "Where your Claude Echo Bridge runs, for example https://claude-echo-bridge.your-name.workers.dev",
+      "required": true
+    },
+    "bridge_token": {
+      "type": "string",
+      "title": "Bridge token",
+      "description": "The BRIDGE_TOKEN secret you chose when you set up the bridge.",
+      "required": true,
+      "sensitive": true
+    },
+    "announce": {
+      "type": "string",
+      "title": "Announce on the Echo",
+      "description": "Which Claude Code events become a spoken notice: notification (it needs your approval or your input) and stop (it finished a turn). Separate them with a comma or a space, or write none to turn notices off.",
+      "default": "notification,stop"
+    }
+  }
+}

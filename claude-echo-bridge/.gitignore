@@ -1,0 +1,11 @@
+node_modules/
+.wrangler/
+.dev.vars
+*.log
+.secrets.json
+test/e2e/.tmp/
+worker-configuration.d.ts
+# A skill package written here by hand; with a real address in it, it belongs outside the repository.
+alexa/skill-package/
+alexa/ask-resources.json
+alexa/.ask/
