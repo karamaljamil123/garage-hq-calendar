@@ -49,15 +49,19 @@ export function repositoryAround(folder) {
 /** Whether Node was started with the file at this module address, also when reached through a link. */
 export function startedAs(moduleUrl, script = process.argv[1]) {
   if (!script) return false;
-  try {
-    return realpathSync.native(script) === realpathSync.native(fileURLToPath(moduleUrl));
-  } catch {
-    return false;
-  }
+  // Where the real location cannot be read, the path as written has to do.
+  const real = (path) => {
+    try {
+      return realpathSync.native(path);
+    } catch {
+      return resolve(path);
+    }
+  };
+  return real(script) === real(fileURLToPath(moduleUrl));
 }
 
 /** A folder as typed, with a leading ~ read as the home folder even where the shell does not. */
-export const folderPath = (typed) => resolve(typed.replace(/^~(?=$|[\\/])/, homedir()));
+export const folderPath = (typed) => resolve(typed.replace(/^~(?=$|[\\/])/, () => homedir()));
 
 export function readSources(dir = HERE) {
   return {
@@ -395,7 +399,7 @@ function main() {
   console.log(`Wrote ${files.length} files to ${outDir}`);
   console.log(`  invocation name: "${model.interactionModel.languageModel.invocationName}"`);
   console.log(`  ${intents.length} intents, ${samples} sample phrases, locales: ${sources.source.locales.join(', ')}`);
-  if (options.package && !options.endpoint) console.log(`  The skill package still has the placeholder address ${PLACEHOLDER_ENDPOINT}; pass --endpoint.`);
+  if (options.package && !options.endpoint) console.log(`  The skill package still has the placeholder address ${PLACEHOLDER_ENDPOINT}; pass --endpoint, and --out with a folder outside any repository.`);
   if (options.package && options.endpoint) console.log(`  To create the skill from it: cd "${outDir}" && ask deploy`);
   if (!options.package) console.log('  Paste models/<your Echo language>.json into the JSON Editor of the Alexa developer console.');
 }

@@ -8,15 +8,16 @@
  * The first time, a browser window opens for you to sign in to Amazon. The tool keeps that sign-in in
  * your home folder (~/.ask), not here; delete that folder to sign out. The skill is created in the
  * development stage, its voice model is built for every kind of English the bridge knows, and testing
- * is switched on. Run the same command again after an update to bring the skill up to date: the name
- * and the add-on you chose before are kept until you change them.
+ * is switched on. Run the same command again after an update to bring the skill up to date: the name,
+ * the add-on and the profile you chose before are kept until you change them.
  *
  * Options
  *   --dir <folder>            where the skill package and the note of which skill is yours are kept
  *                             (default ~/claude-bridge-skill; it has to be outside any repository)
  *   --invocation "my helper"  the name you say after "Alexa, open" (default "claude bridge")
  *   --proactive               add the notification-ring add-on (--no-proactive takes it off again)
- *   --profile <name>          the ASK CLI profile to use (default "default"); a new name signs in anew
+ *   --profile <name>          the ASK CLI profile to use (default "default"); a new name signs in anew,
+ *                             for a skill under another Amazon account
  *   --no-browser              sign in by opening a link yourself, on a computer without a browser
  *   --ask <program>           the ASK CLI to run (default: "ask" if it is installed, otherwise npx)
  *   --package-only            write the package and stop, without contacting Amazon
@@ -34,6 +35,8 @@ export { repositoryAround };
 export const ASK_CLI = 'ask-cli@2.30.7';
 const CONSOLE = 'https://developer.amazon.com/alexa/console/ask';
 const WINDOWS = process.platform === 'win32';
+/** The ASK CLI's own rule for a profile name. The name is also passed on a command line. */
+const PROFILE_NAME = /^[A-Za-z0-9_-]+$/;
 
 /** The address Alexa calls, from whatever form of the bridge's address was given. */
 export function bridgeEndpoint(address) {
@@ -102,6 +105,23 @@ export function lastSettings(folder) {
   } catch {
     // No package here yet.
   }
+  // The profile decides under which Amazon account the skill lives, so forgetting it would make a
+  // second skill under another account. The package names the profile it was last written for.
+  const usable = (names) => (names.length === 1 && PROFILE_NAME.test(names[0]) ? names[0] : undefined);
+  try {
+    settings.profile = usable(Object.keys(read(join(folder, 'ask-resources.json')).profiles));
+  } catch {
+    // No package here yet.
+  }
+  if (!settings.profile) {
+    try {
+      const states = read(join(folder, '.ask', 'ask-states.json')).profiles;
+      settings.profile = usable(Object.keys(states).filter((name) => states[name]?.skillId));
+    } catch {
+      // No skill made from here yet.
+    }
+  }
+  if (!settings.profile) delete settings.profile;
   return settings;
 }
 
@@ -122,11 +142,11 @@ export function writePackage(folder, options) {
 
 /**
  * @param {string[]} argv
- * @returns {{ profile: string, browser: boolean, packageOnly: boolean, proactive?: boolean, invocationName?: string, address?: string, dir?: string, ask?: string, help?: boolean }}
+ * @returns {{ browser: boolean, packageOnly: boolean, profile?: string, proactive?: boolean, invocationName?: string, address?: string, dir?: string, ask?: string, help?: boolean }}
  */
 export function parseArgs(argv) {
-  // proactive stays undefined when the run says nothing about it: then the folder's last choice holds.
-  const options = { profile: 'default', browser: true, packageOnly: false };
+  // What a run says nothing about stays undefined: then the folder's last choice holds.
+  const options = { browser: true, packageOnly: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     const value = () => {
@@ -147,8 +167,7 @@ export function parseArgs(argv) {
     else if (options.address === undefined) options.address = arg;
     else throw new Error(`One address is enough; "${arg}" is one too many.`);
   }
-  // The ASK CLI's own rule for a profile name. It is also passed on a command line.
-  if (!/^[A-Za-z0-9_-]+$/.test(options.profile)) {
+  if (options.profile !== undefined && !PROFILE_NAME.test(options.profile)) {
     throw new Error(`"${options.profile}" cannot be a profile name: use letters, digits, - and _ only.`);
   }
   return options;
@@ -191,10 +210,10 @@ function main() {
   if (repository) {
     throw new Error(`${folder} is inside the repository at ${repository}. The package holds your bridge's address, so choose a folder outside it with --dir.`);
   }
-  const { profile } = options;
   const sources = readSources();
   const usualName = sources.source.invocationName.trim().toLowerCase();
   const last = lastSettings(folder);
+  const profile = options.profile ?? last.profile ?? 'default';
   const settings = {
     endpoint,
     askProfile: profile,
@@ -202,13 +221,14 @@ function main() {
     invocationName: options.invocationName ?? last.invocationName,
   };
   const kept = [];
+  if (options.profile === undefined && profile !== 'default') kept.push(`the profile "${profile}" (--profile changes it)`);
   if (options.invocationName === undefined && last.invocationName && last.invocationName !== usualName) {
     kept.push(`the name "${last.invocationName}" (--invocation changes it)`);
   }
   if (options.proactive === undefined && last.proactive) kept.push('the notification add-on (--no-proactive takes it off)');
   writePackage(folder, settings);
   console.log(`Skill package written to ${folder}, for the bridge at ${endpoint}`);
-  if (kept.length) console.log(`Kept from the last run: ${kept.join(', and ')}.`);
+  if (kept.length) console.log(`Kept from the last run: ${[...kept.slice(0, -1), `${kept.length > 1 ? 'and ' : ''}${kept.at(-1)}`].join(', ')}.`);
   const profileFlag = profile === 'default' ? [] : ['--profile', profile];
   if (options.packageOnly) {
     console.log(`To create the skill from it: cd "${folder}" && ${commandLine(['ask', 'deploy', ...profileFlag])}`);
@@ -245,14 +265,16 @@ function main() {
     const next = skillId
       ? ` This folder belongs to the skill ${skillId}, and running this again continues with it. If Amazon says that skill no longer exists, delete ${join(folder, '.ask')} and run this again to make a new one.`
       : ` If a skill named Claude Bridge now shows at ${CONSOLE}, Amazon made it before the error: delete it there before you run this again, or you end up with two.`;
-    throw new Error(`Amazon's tool stopped with an error (see above).${next} If it speaks of a sign-in or a token, run "${commandLine([...ask, 'configure', '--profile', profile])}" and try again.`);
+    throw new Error(`Amazon's tool stopped with an error (see above).${next} If it speaks of a sign-in or a token, sign in again with: ${commandLine([...ask, 'configure', '--profile', profile])}`);
   }
   if (!skillId) throw new Error(`Amazon's tool finished, but left no skill ID in ${join(folder, '.ask', 'ask-states.json')}. Check ${CONSOLE} for the skill.`);
 
   const { invocationName } = buildModel(sources, settings).interactionModel.languageModel;
   if (before === skillId) {
     console.log(`\nDone. Your skill ${skillId} is up to date. You open it with "Alexa, open ${invocationName}".`);
-    if (options.invocationName) console.log(`If that name is new, set SKILL_NAME on the bridge to "${invocationName}" as well.`);
+    // A name of its own may have reached Amazon only now, also when it was kept from an earlier run.
+    if (invocationName !== usualName) console.log(`If you have not yet, set SKILL_NAME on the bridge to "${invocationName}" as well.`);
+    else if (options.invocationName) console.log(`If that name is new, set SKILL_NAME on the bridge to "${invocationName}" as well.`);
     return;
   }
   console.log(`\nDone. Your skill's ID is ${skillId}`);

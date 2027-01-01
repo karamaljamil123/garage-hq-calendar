@@ -103,9 +103,9 @@ The first time, a browser window opens: sign in to Amazon with the account your 
 
 - On a computer without a browser, add `--no-browser`. It prints a link that you can open on any device, and asks for the code that page shows.
 - If it says there is no Vendor ID, that Amazon account is not a developer account yet. Open the developer console once, finish the short registration, and run the command again; it asks you to sign in once more.
-- Run the same command again whenever an update of the bridge changes the voice model. As long as `~/claude-bridge-skill` is still there, it updates your skill instead of making a second one, and it keeps the choices of earlier runs: a name of your own (`--invocation`) and the notification add-on (`--proactive`), both described further down.
+- Run the same command again whenever an update of the bridge changes the voice model. As long as `~/claude-bridge-skill` is still there, it updates your skill instead of making a second one, and it keeps the choices of earlier runs: a name of your own (`--invocation`) and the notification add-on (`--proactive`), both described further down, and a profile of your own (`--profile`, the last point here).
 - Amazon's tool keeps your sign-in in the folder `~/.ask` on that computer. Delete that folder to sign out.
-- If Amazon's tool was used on that computer before, the command uses the sign-in it already holds, and says so before it makes the skill. To make the skill under another Amazon account, add `--profile` and a new name, for example `--profile echo`; then it asks for a sign-in again.
+- If Amazon's tool was used on that computer before, the command uses the sign-in it already holds, and says so before it makes the skill. To make the skill under another Amazon account, add `--profile` and a new name, for example `--profile echo`; then it asks for a sign-in again, and later runs stay with that profile.
 
 This route has been run with Amazon's real tool against a stand-in for Amazon's service, not against Amazon itself, and Amazon has not updated the tool since early 2024. If its sign-in fails, use Route A.
 
@@ -239,7 +239,7 @@ By default a message waits until you say "Alexa, open Claude Bridge". Two option
 4. Set `ALEXA_CLIENT_ID` and `ALEXA_CLIENT_SECRET` on the bridge.
 5. In the Alexa app, open the skill's settings and allow notifications, then open the skill once on the Echo.
 
-If you created the skill with the one-command route, steps 1 to 3 shrink to two commands: `npm run alexa:deploy -- https://YOUR-BRIDGE --proactive` uploads a manifest that already holds both entries, and `npx ask-cli@2.30.7 smapi get-skill-credentials -s YOUR-SKILL-ID` prints the client id and client secret. Go on with step 4. Later runs of the command keep the add-on; `--no-proactive` takes it off again. Use this way rather than steps 1 to 3 for such a skill: the command uploads its own manifest each time the skill changes, which would take entries added by hand out again.
+If you created the skill with the one-command route, steps 1 to 3 shrink to two commands: `npm run alexa:deploy -- https://YOUR-BRIDGE --proactive` uploads a manifest that already holds both entries, and `npx ask-cli@2.30.7 smapi get-skill-credentials -s YOUR-SKILL-ID` prints the client id and client secret (with a profile of your own, add `-p` and its name). Go on with step 4. Later runs of the command keep the add-on; `--no-proactive` takes it off again. Use this way rather than steps 1 to 3 for such a skill: the command uploads its own manifest each time the skill changes, which would take entries added by hand out again.
 
 To get the skill's files without contacting Amazon, `node alexa/build-model.mjs --package --endpoint https://YOUR-BRIDGE/alexa --out ~/claude-bridge-skill` writes them, and `ask deploy` in that folder creates the skill. The folder has to be outside any repository, since the files contain your bridge's address; the command refuses one that is not.
 

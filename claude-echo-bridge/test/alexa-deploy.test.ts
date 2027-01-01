@@ -161,13 +161,25 @@ describe('creating the Alexa skill from a terminal', () => {
     // Nothing is declared on the owner's behalf: those answers belong to a skill that gets published.
     expect(Object.keys(manifest).sort()).toEqual(['apis', 'manifestVersion', 'publishingInformation']);
     expect(json(join(folder, 'skill-package', 'interactionModels', 'custom', 'en-GB.json')).interactionModel.languageModel.invocationName).toBe('claude bridge');
-    expect(lastSettings(folder)).toEqual({ proactive: false, invocationName: 'claude bridge' });
+    expect(lastSettings(folder)).toEqual({ proactive: false, invocationName: 'claude bridge', profile: 'work' });
 
     writePackage(folder, { endpoint: 'https://bridge.example.workers.dev/alexa', proactive: true, invocationName: 'Garage Helper' });
-    expect(lastSettings(folder)).toEqual({ proactive: true, invocationName: 'garage helper' });
+    expect(lastSettings(folder)).toEqual({ proactive: true, invocationName: 'garage helper', profile: 'default' });
     // A package someone damaged is no reason to stop: what can still be read is kept.
     writeFileSync(join(folder, 'skill-package', 'skill.json'), '{ not json');
+    expect(lastSettings(folder)).toEqual({ invocationName: 'garage helper', profile: 'default' });
+    // Without the file that names the profile, the one skill made from this folder says whose it is.
+    writeFileSync(join(folder, 'ask-resources.json'), '{ not json');
     expect(lastSettings(folder)).toEqual({ invocationName: 'garage helper' });
+    mkdirSync(join(folder, '.ask'), { recursive: true });
+    writeFileSync(join(folder, '.ask', 'ask-states.json'), JSON.stringify({ profiles: { echo: { skillId: SKILL_ID }, unused: {} } }));
+    expect(lastSettings(folder).profile).toBe('echo');
+    // Two skills from one folder: there is no telling which is meant, so nothing is assumed.
+    writeFileSync(join(folder, '.ask', 'ask-states.json'), JSON.stringify({ profiles: { echo: { skillId: SKILL_ID }, work: { skillId: SKILL_ID } } }));
+    expect(lastSettings(folder).profile).toBeUndefined();
+    // A name that could not be passed on a command line is not taken over.
+    writeFileSync(join(folder, 'ask-resources.json'), JSON.stringify({ profiles: { 'a b; c': {} } }));
+    expect(lastSettings(folder).profile).toBeUndefined();
   });
 
   it('gives the hand-made package the same file, for the usual profile', () => {
@@ -178,10 +190,11 @@ describe('creating the Alexa skill from a terminal', () => {
 
   it('reads its options', () => {
     const plain = parseArgs(['https://b.example.workers.dev']);
-    expect(plain).toMatchObject({ address: 'https://b.example.workers.dev', profile: 'default', browser: true, packageOnly: false });
-    // Saying nothing about the add-on or the name is different from switching them off.
+    expect(plain).toMatchObject({ address: 'https://b.example.workers.dev', browser: true, packageOnly: false });
+    // Saying nothing about the add-on, the name or the profile is different from choosing the usual one.
     expect(plain.proactive).toBeUndefined();
     expect(plain.invocationName).toBeUndefined();
+    expect(plain.profile).toBeUndefined();
     expect(parseArgs(['--dir', '/x', 'https://b', '--invocation', 'my helper', '--proactive', '--profile', 'work', '--no-browser', '--ask', '/bin/ask', '--package-only'])).toMatchObject({
       address: 'https://b', dir: '/x', invocationName: 'my helper', proactive: true, profile: 'work', browser: false, ask: '/bin/ask', packageOnly: true,
     });
@@ -244,6 +257,8 @@ describe('creating the Alexa skill from a terminal', () => {
     const third = runScript([BRIDGE, '--dir', skill, '--ask', ask], home);
     expect(third.out).toContain('Kept from the last run: the name "garage helper" (--invocation changes it).');
     expect(third.out).toContain('You open it with "Alexa, open garage helper".');
+    // The name may have reached Amazon only with this run, so the reminder comes with it.
+    expect(third.out).toContain('If you have not yet, set SKILL_NAME on the bridge to "garage helper" as well.');
     expect(third.status).toBe(0);
     expect(nameIn(skill)).toBe('garage helper');
 
@@ -325,6 +340,73 @@ describe('creating the Alexa skill from a terminal', () => {
     expect(calls(dir).map((call) => call.args[0])).toEqual(['configure', 'configure', 'deploy']);
   });
 
+  it.skipIf(cannotRun)('keeps the profile a skill was made with, so that a later plain run does not make a second one', () => {
+    const dir = join(temp, 'profile');
+    const home = join(dir, 'home');
+    const skill = join(dir, 'skill');
+    mkdirSync(home, { recursive: true });
+    const ask = fakeAsk(dir);
+
+    const first = runScript([BRIDGE, '--dir', skill, '--ask', ask, '--profile', 'echo'], home);
+    expect(first.out).not.toContain('Kept from the last run');
+    expect(first.out).toContain(`Your skill's ID is ${SKILL_ID}`);
+    // The plain command, as the guide and the script give it for updates.
+    const plain = runScript([BRIDGE, '--dir', skill, '--ask', ask], home);
+    expect(plain.out).toContain('Kept from the last run: the profile "echo" (--profile changes it).');
+    expect(plain.out).toContain(`Now bringing your skill ${SKILL_ID} up to date.`);
+    expect(plain.out).not.toContain('Now creating the skill');
+    expect(plain.status).toBe(0);
+    const more = runScript([BRIDGE, '--dir', skill, '--ask', ask, '--invocation', 'garage helper', '--proactive'], home);
+    expect(more.out).toContain('Kept from the last run: the profile "echo" (--profile changes it).');
+    expect(runScript([BRIDGE, '--dir', skill, '--ask', ask], home).out).toContain(
+      'Kept from the last run: the profile "echo" (--profile changes it), the name "garage helper" (--invocation changes it), and the notification add-on (--no-proactive takes it off).',
+    );
+    expect(calls(dir).map((call) => call.args)).toEqual([
+      ['configure', '--profile', 'echo'],
+      ['deploy', '--profile', 'echo'],
+      ['deploy', '--profile', 'echo'],
+      ['deploy', '--profile', 'echo'],
+      ['deploy', '--profile', 'echo'],
+    ]);
+    expect(Object.keys(json(join(skill, 'ask-resources.json')).profiles)).toEqual(['echo']);
+    // The hint for doing the last step by hand names it too.
+    expect(runScript([BRIDGE, '--dir', skill, '--ask', ask, '--package-only'], home).out).toContain('&& ask deploy --profile echo\n');
+
+    // Saying the usual profile is a choice like any other, and is kept in turn.
+    const back = runScript([BRIDGE, '--dir', skill, '--ask', ask, '--profile', 'default'], home);
+    expect(back.out).toContain('First, sign in to Amazon.');
+    expect(back.out).toContain('Now creating the skill');
+    const after = runScript([BRIDGE, '--dir', skill, '--ask', ask], home);
+    expect(after.out).not.toContain('the profile');
+    expect(calls(dir).slice(5).map((call) => call.args)).toEqual([
+      ['configure', '--profile', 'default'],
+      ['deploy', '--profile', 'default'],
+      ['deploy', '--profile', 'default'],
+    ]);
+  });
+
+  it.skipIf(cannotRun)('does not go on when Amazon\'s tool ends the sign-in without one saved', () => {
+    const dir = join(temp, 'no-sign-in');
+    const home = join(dir, 'home');
+    mkdirSync(home, { recursive: true });
+    const ask = join(dir, 'quiet-ask.mjs');
+    writeFileSync(ask, `#!/usr/bin/env node\nimport { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(join(dir, 'calls.jsonl'))}, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd() }) + '\\n');\n`);
+    chmodSync(ask, 0o755);
+    const run = runScript([BRIDGE, '--dir', join(dir, 'skill'), '--ask', ask], home);
+    expect(run.out).toContain('The sign-in did not finish');
+    expect(run.status).toBe(1);
+    expect(calls(dir).map((call) => call.args[0])).toEqual(['configure']);
+  });
+
+  it.skipIf(tempInRepository)('reads ~ as the home folder, whatever that folder is called', () => {
+    const home = join(temp, 'ho$&me $1');
+    mkdirSync(home);
+    const run = runScript([BRIDGE, '--dir', '~/skill', '--package-only'], home);
+    expect(run.out).toContain(`Skill package written to ${join(home, 'skill')},`);
+    expect(run.status).toBe(0);
+    expect(existsSync(join(home, 'skill', 'ask-resources.json'))).toBe(true);
+  });
+
   it.skipIf(cannotRun)('signs in by link when asked to, and says so when Amazon\'s tool fails', () => {
     const dir = join(temp, 'fail');
     const home = join(dir, 'home');
@@ -340,7 +422,7 @@ describe('creating the Alexa skill from a terminal', () => {
     expect(run.out).toContain(`This folder belongs to the skill ${SKILL_ID}, and running this again continues with it.`);
     expect(run.out).toContain(`delete ${join(dir, 'skill', '.ask')} and run this again to make a new one`);
     // The way back in names the profile this run used.
-    expect(run.out).toContain(`run "${ask} configure --profile work" and try again`);
+    expect(run.out).toContain(`sign in again with: ${commandLine([ask, 'configure', '--profile', 'work'])}`);
     expect(run.out).not.toContain('Done.');
     expect(run.status).toBe(1);
   });
@@ -423,7 +505,7 @@ describe('creating the Alexa skill from a terminal', () => {
     expect(existsSync(join(repo, 'package'))).toBe(false);
     // Without an address there is nothing in it to keep out of git.
     const placeholder = runNode(builder, ['--package', '--out', join(repo, 'placeholder')], home);
-    expect(placeholder.out).toContain('pass --endpoint');
+    expect(placeholder.out).toContain('pass --endpoint, and --out with a folder outside any repository');
     expect(placeholder.status).toBe(0);
     if (tempInRepository) return;
     const outside = join(temp, 'builder out');
