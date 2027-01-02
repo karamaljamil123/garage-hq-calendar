@@ -1,0 +1,5 @@
+# Only the scripts and the instructions belong here. Photos, clips and working folders stay out of the repository.
+*
+!.gitignore
+!README.md
+!*.py
