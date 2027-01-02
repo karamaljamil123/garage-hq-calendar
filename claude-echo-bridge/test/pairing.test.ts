@@ -97,6 +97,15 @@ describe('the pairing code', () => {
     expect(third.lockedUntil).toBeUndefined();
     expect(await store.tryPair(TEST_SKILL_ID, third.code)).toBe('paired');
   });
+
+  it('once paired, a code of its own that was misheard is no longer a problem, but another skill guessing still is', async () => {
+    for (const [who, where, kept] of [[TEST_SKILL_ID, 'alexa-check', false], [OTHER_SKILL, 'alexa-check', true], [TEST_SKILL_ID, 'claude', true]] as const) {
+      const { store } = makeStore();
+      await store.recordError(where, `Alexa skill ${who} said a wrong pairing code.`);
+      await store.tryPair(TEST_SKILL_ID, (await store.pairingCode()).code);
+      expect((await store.getMeta()).lastError !== undefined, `${who} ${where}`).toBe(kept);
+    }
+  });
 });
 
 describe('hearing a code', () => {

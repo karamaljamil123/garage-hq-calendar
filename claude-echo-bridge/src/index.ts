@@ -7,9 +7,9 @@ import { createBrain } from './claude/brain';
 import { handleMcp } from './mcp/server';
 import { createNotifier } from './notify';
 import type { BridgeStoreApi, Deps, Env } from './types';
-import { bearerToken, errorMessage, json, readBodyCapped, safeEqual, text } from './util';
+import { bearerToken, errorMessage, json, readBodyCapped, safeEqual, skillName, text } from './util';
 import { apiHook, apiInbox, apiMessage, apiNewPairingCode, apiSay, apiStatus, apiUnpair } from './web/api';
-import { dashboardLists, dashboardPage, htmlFragment, landingPage } from './web/pages';
+import { dashboardLists, dashboardPage, htmlFragment, landingPage, voiceModelFile } from './web/pages';
 import { buildStatus, TOKEN_RULE, tokenConfigured } from './web/status';
 
 export { BridgeDO } from './store/durable-object';
@@ -33,6 +33,7 @@ function isLocal(hostname: string): boolean {
 function readEnv(env: Env, local: boolean): Env {
   return {
     BRIDGE: env.BRIDGE,
+    BRIDGE_STORE: env.BRIDGE_STORE,
     BRIDGE_TOKEN: env.BRIDGE_TOKEN,
     ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY,
     ALEXA_SKILL_ID: env.ALEXA_SKILL_ID,
@@ -56,7 +57,7 @@ function makeDeps(env: Env, ctx: ExecutionContext): Deps {
   const doFetch: typeof fetch = (input, init) => fetch(input, init);
   return {
     env,
-    store: env.BRIDGE.getByName('bridge') as unknown as BridgeStoreApi,
+    store: env.BRIDGE.getByName(env.BRIDGE_STORE?.trim() || 'bridge') as unknown as BridgeStoreApi,
     brain: createBrain(env, { fetch: doFetch }),
     notifier: createNotifier(env, { fetch: doFetch, now: Date.now }),
     waitUntil: (promise) => ctx.waitUntil(promise),
@@ -188,8 +189,10 @@ async function route(deps: Deps, request: Request, url: URL, startedAt: number):
   if (first === 'app' && second && !extra) {
     const refused = refuse(deps.env, request, second);
     if (refused) return refused;
+    const part = url.searchParams.get('part');
+    if (part === 'voice-model') return voiceModelFile(skillName(deps.env));
     const status = await buildStatus(deps, { pairingCode: true });
-    if (url.searchParams.get('part') === 'live') return htmlFragment(dashboardLists(status));
+    if (part === 'live') return htmlFragment(dashboardLists(status));
     return dashboardPage(status, url.origin, second, makeNonce());
   }
 

@@ -8,8 +8,10 @@
 // ---------------------------------------------------------------------------
 
 export interface Env {
-  /** Durable Object namespace holding all bridge state (one object, name "bridge"). */
+  /** Durable Object namespace holding all bridge state, in one object. */
   BRIDGE: DurableObjectNamespace;
+  /** Optional. The name of that object, default "bridge". A new name starts with an empty bridge. */
+  BRIDGE_STORE?: string;
 
   /** Secret. Shared token that protects the MCP endpoint, the REST API and the dashboard. Required. */
   BRIDGE_TOKEN?: string;

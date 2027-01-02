@@ -7,8 +7,8 @@ import { TOKEN_RULE } from './status';
 /** The two HTML pages the bridge serves: a public landing page and the owner's dashboard. */
 
 const STYLE = `
-:root{color-scheme:light dark;--bg:#f6f5f1;--card:#fff;--ink:#1c1b19;--dim:#6b675f;--line:#e2dfd7;--accent:#b4532a;--ok:#2f7d4f;--warn:#a8650a;--bad:#b3362b}
-@media (prefers-color-scheme:dark){:root{--bg:#161513;--card:#1f1e1b;--ink:#ecebe6;--dim:#a09c93;--line:#34322d;--accent:#e08a5c;--ok:#6cc08b;--warn:#e0a94a;--bad:#ef8176}}
+:root{color-scheme:light dark;--bg:#f6f5f1;--card:#fff;--ink:#1c1b19;--dim:#6b675f;--line:#e2dfd7;--accent:#b4532a;--on-accent:#fff;--ok:#2f7d4f;--warn:#a8650a;--bad:#b3362b}
+@media (prefers-color-scheme:dark){:root{--bg:#161513;--card:#1f1e1b;--ink:#ecebe6;--dim:#a09c93;--line:#34322d;--accent:#e08a5c;--on-accent:#1c1b19;--ok:#6cc08b;--warn:#e0a94a;--bad:#ef8176}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{max-width:860px;margin:0 auto;padding:28px 18px 60px}
@@ -31,7 +31,8 @@ input[type=text],input[type=password],textarea{width:100%;font:inherit;color:inh
 textarea{min-height:72px;resize:vertical}
 .row{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:12px}
 .row label{display:inline-flex;gap:6px;align-items:center;margin:0;color:var(--ink)}
-button{font:inherit;font-weight:600;border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:8px;padding:7px 14px;cursor:pointer}
+button,a.button{font:inherit;font-weight:600;border:1px solid var(--accent);background:var(--accent);color:var(--on-accent);border-radius:8px;padding:7px 14px;cursor:pointer}
+a.button{display:inline-block;text-decoration:none}
 button.quiet{background:transparent;color:var(--accent)}
 button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 a{color:var(--accent)}
@@ -41,8 +42,10 @@ a{color:var(--accent)}
 .copy code{flex:1;padding:7px 9px}
 ol.steps{margin:0 0 10px;padding-left:1.4em}
 ol.steps li{margin:0 0 14px;padding-left:4px}
+ol.steps .row{margin-bottom:12px}
 summary{cursor:pointer;margin-bottom:10px;color:var(--dim)}
 pre{white-space:pre-wrap;word-break:break-all;max-height:180px;overflow:auto;margin:8px 0;padding:9px;border:1px solid var(--line);border-radius:8px;font:.8rem/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+#live{overflow-wrap:anywhere}
 #sent{min-height:1.4em;margin-top:8px}
 .code{font:600 2.1rem/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.14em;margin:8px 0 12px}
 `;
@@ -154,6 +157,9 @@ function pairingCard(s: StatusSnapshot): string {
   } Until the code is said, your skill is a stranger to the bridge: it is told how to pair and nothing else. The code changes once it has been used. <button class="quiet" type="button" data-action="new-code">New code</button></p></div>`;
 }
 
+/** What is set up so far. The cards are laid out by it, so an open page is made anew once it changes. */
+const setupOf = (s: StatusSnapshot) => [s.skillId && 'echo', s.lastMcpAt !== undefined && 'claudes'].filter(Boolean).join(' ');
+
 /** The parts of the dashboard that change, re-fetched by the page while it is in view. */
 export function dashboardLists(s: StatusSnapshot): string {
   const messages = [...s.recentMessages].reverse();
@@ -204,7 +210,7 @@ export function dashboardLists(s: StatusSnapshot): string {
     : '';
 
   // The next setup step goes first; once paired, the skill's details move out of the way.
-  return `<div class="pills">${pills}</div>
+  return `<div class="pills" data-setup="${setupOf(s)}">${pills}</div>
 ${s.skillId ? '' : pairingCard(s)}
 ${problem}
 <div class="grid">
@@ -225,8 +231,15 @@ export function voiceModelText(name: string): string {
   return JSON.stringify({ ...voiceModel, interactionModel: { ...interactionModel, languageModel } });
 }
 
+/** The same text as a file, to choose in Amazon's editor where replacing all of its text is awkward. */
+export function voiceModelFile(name: string): Response {
+  return new Response(voiceModelText(name), {
+    headers: { ...HEADERS(), 'content-type': 'application/json; charset=utf-8', 'content-disposition': 'attachment; filename="voice-model.json"' },
+  });
+}
+
 /** A link away from the dashboard. This page's address holds the token, so the other site is never told it. */
-const away = (href: string, text: string) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+const away = (href: string, text: string, style = '') => `<a${style && ` class="${style}"`} href="${e(href)}" target="_blank" rel="noopener noreferrer">${text}</a>`;
 
 /** Creating the Alexa skill by hand, step by step: open until an Echo is paired, folded away after that. */
 function echoCard(s: StatusSnapshot, origin: string): string {
@@ -239,12 +252,13 @@ function echoCard(s: StatusSnapshot, origin: string): string {
 <details${s.skillId ? '' : ' open'}>
 <summary>${s.skillId ? 'Done. The steps, in case you need them again' : "Six steps on Amazon's site"}</summary>
 <ol class="steps">
-<li>Open the ${away('https://developer.amazon.com/alexa/console/ask', 'Alexa developer console')} and sign in with <b>the Amazon account your Echo uses</b>. The first time, Amazon asks you to fill in a short developer form; it is free.</li>
-<li>Select <b>Create Skill</b>. Name it <b>${e(s.skillName)}</b>, choose the kind of English your Echo is set to, then <b>Next</b>.</li>
+<li>Open the ${away('https://developer.amazon.com/alexa/console/ask', 'Alexa developer console')} and sign in with <b>the Amazon account your Echo uses</b>. The first time, Amazon asks you to fill in a short developer form; it is free. Amazon's site is made for computers: on an iPhone, once it is open, tap the page menu beside the address and choose <b>Request Desktop Website</b> (on some iPhones it is behind the three dots there).</li>
+<li>Select <b>Create Skill</b>. Name it <b>${e(s.skillName)}</b>, choose the kind of English your Echo is set to (to see it: Alexa app → Devices → your Echo → Settings → Language), then <b>Next</b>.</li>
 <li>Choose <b>Other</b>, <b>Custom</b> and <b>Provision your own</b>, then <b>Next</b>. Choose <b>Start from Scratch</b>, then <b>Next</b>, then <b>Create Skill</b>. Wait until it says the build has finished.</li>
-<li>In the left menu open <b>Interaction Model → JSON Editor</b>. Replace everything in it with the voice model, then <b>Save</b> and <b>Build skill</b>.
+<li>In the left menu open <b>Interaction Model → JSON Editor</b>. Replace everything in it with the voice model:
 <div class="row"><button class="quiet" type="button" data-copy="voice-model">Copy the voice model</button></div>
-<pre id="voice-model" hidden>${e(voiceModelText(s.skillName))}</pre></li>
+<pre id="voice-model" hidden>${e(voiceModelText(s.skillName))}</pre>
+Then <b>Save</b> and <b>Build skill</b>, and wait until it says the build has finished. If replacing the text is awkward on a phone, <a href="?part=voice-model" download="voice-model.json">save the voice model as a file</a> and choose it there, under “Drag and drop a .json file”.</li>
 <li>In the left menu open <b>Endpoint</b> and choose <b>HTTPS</b>. Paste this address as the default region:
 <div class="copy"><code id="alexa">${e(origin)}/alexa</code><button class="quiet" type="button" data-copy="alexa">Copy</button></div>
 In the box below it choose <b>“${certificate}”</b>, then <b>Save</b>.</li>
@@ -253,40 +267,53 @@ In the box below it choose <b>“${certificate}”</b>, then <b>Save</b>.</li>
 ${
     s.skillId
       ? ''
-      : `<p>Then say <b>“Alexa, open ${e(s.skillName)}”</b> and, when it asks, the six digits shown below under “Pair your Echo”. The bridge trusts no skill before that, because anyone can point a skill at an address.</p>
-<p class="meta">Amazon's site is made for computers. On an iPhone, open the page menu beside the address and choose Request Desktop Website.</p>`
+      : `<p>Then say <b>“Alexa, open ${e(s.skillName)}”</b> and, when it asks, the six digits shown below under “Pair your Echo”. The bridge trusts no skill before that, because anyone can point a skill at an address.</p>`
   }
 </details>
 </div>`;
 }
 
-/** Adding the connector to the Claude apps and to Claude Code. */
-function claudeCard(origin: string, token: string): string {
-  return `<div class="card">
-<h2>Connect your Claudes</h2>
+/** Adding the connector to the Claude apps and to Claude Code: open until a Claude has called, folded away after that. */
+function claudeCard(s: StatusSnapshot, origin: string, token: string): string {
+  // Claude's own link for this: it opens the "Add custom connector" dialog with both boxes filled in.
+  const add = `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Echo%20Bridge&connectorUrl=${encodeURIComponent(`${origin}/mcp/${token}`)}`;
+  const steps = `<p>${away(add, 'Add it to Claude', 'button')}</p>
+<p>Claude opens with the name and the address filled in. For the sign-in choice keep what is marked <b>Detected</b>, or choose <b>No sign-in</b>. Select <b>Add</b>, and <b>Connect</b> if that button appears. That covers every Claude app you are signed in to, and Claude Code when it is signed in with your Claude account.</p>
+<p>To check it, tell any Claude: “Use Echo Bridge to tell me the kettle has boiled.” The message then shows on this page under “Claude → Echo”.</p>
+<details>
+<summary>If nothing opens, or the boxes are empty: the steps by hand</summary>
 <ol class="steps">
 <li>Open ${away('https://claude.ai/customize/connectors', "Claude's connector settings")}; on a phone use the browser, not the app. Select <b>Add</b>, then <b>Add custom connector</b>.</li>
 <li>Paste this address, then <b>Continue</b>:
 <div class="copy"><code id="connector">${e(origin)}/mcp/${e(token)}</code><button class="quiet" type="button" data-copy="connector">Copy</button></div></li>
 <li>Name it <b>Echo Bridge</b>. For the sign-in choice keep what is marked <b>Detected</b>, or choose <b>No sign-in</b>. Select <b>Add</b>, and <b>Connect</b> if that button appears.</li>
 </ol>
-<p>That covers every Claude app you are signed in to. The address contains your token, so treat it like a password.</p>
-<p>Claude Code picks the connector up by itself when it is signed in with your Claude account. If yours is not, run this in a terminal:</p>
+</details>
+<details>
+<summary>For a Claude Code that is not signed in with your Claude account</summary>
+<p>Run this in a terminal:</p>
 <div class="copy"><code id="cli">claude mcp add --transport http --scope user echo-bridge ${e(origin)}/mcp --header "Authorization: Bearer ${e(token)}"</code><button class="quiet" type="button" data-copy="cli">Copy</button></div>
+</details>
+<p class="meta">The address contains your token, so treat it like a password.</p>`;
+  return `<div class="card">
+<h2>Connect your Claudes</h2>
+${s.lastMcpAt === undefined ? steps : `<details>\n<summary>Done. The steps, in case you need them again</summary>\n${steps}\n</details>`}
 </div>`;
 }
 
-/** GET /app/<token>  — the owner's dashboard. Setup that is still to be done comes before what is not. */
+/** GET /app/<token>  — the owner's dashboard. The next setup step comes first; what is done moves to the end. */
 export function dashboardPage(s: StatusSnapshot, origin: string, token: string, nonce: string): Response {
   const echo = echoCard(s, origin);
-  const claudes = claudeCard(origin, token);
+  const claudes = claudeCard(s, origin, token);
+  const echoDone = Boolean(s.skillId);
   const claudesDone = s.lastMcpAt !== undefined;
 
   const body = `<h1>Claude Echo Bridge</h1>
 <p class="dim">Your Claudes on one side, your Echo on the other. This page is private to whoever has the link.</p>
-${s.skillId ? '' : echo}
+${echoDone ? '' : echo}
+${echoDone && !claudesDone ? claudes : ''}
 <div id="live">${dashboardLists(s)}</div>
-${claudesDone ? '' : claudes}
+${echoDone || claudesDone ? '' : claudes}
 <div class="card">
 <h2>Say something on the Echo</h2>
 <label for="text">Message</label>
@@ -301,12 +328,13 @@ ${claudesDone ? '' : claudes}
 <div id="sent" class="meta" role="status" aria-live="polite"></div>
 </div>
 ${claudesDone ? claudes : ''}
-${s.skillId ? echo : ''}`;
+${echoDone ? echo : ''}`;
 
   const script = `
 const token = ${JSON.stringify(token).replace(/</g, '\\u003c')};
 const auth = { authorization: 'Bearer ' + token };
 const $ = (id) => document.getElementById(id);
+const setup = ${JSON.stringify(setupOf(s))};
 async function refresh() {
   if (document.hidden) return;
   try {
@@ -314,8 +342,14 @@ async function refresh() {
     if (res.ok) $('live').innerHTML = await res.text();
   } catch (err) { /* offline: keep what is shown */ }
 }
-setInterval(refresh, 15000);
-document.addEventListener('visibilitychange', refresh);
+// Only the middle of the page is redrawn. Once a setup step is done the cards around it are out of date,
+// so the page is made anew, unless that would wipe a half-typed message.
+async function catchUp() {
+  await refresh();
+  if ($('live').querySelector('[data-setup]').dataset.setup !== setup && !$('text').value) { scrollTo(0, 0); location.reload(); }
+}
+setInterval(catchUp, 15000);
+document.addEventListener('visibilitychange', catchUp);
 $('send').addEventListener('click', async () => {
   const text = $('text').value.trim();
   if (!text) { $('sent').textContent = 'Type a message first.'; return; }
@@ -328,7 +362,8 @@ $('send').addEventListener('click', async () => {
     });
     const body = await res.json();
     $('sent').textContent = res.ok ? body.id + ': ' + body.delivery : (body.error || 'That did not work.');
-    if (res.ok) { $('text').value = ''; refresh(); }
+    // The list above grows by this message and pushes the confirmation down, so bring it back into view.
+    if (res.ok) { $('text').value = ''; await refresh(); $('sent').scrollIntoView({ block: 'nearest' }); }
   } catch (err) { $('sent').textContent = 'Could not reach the bridge.'; }
 });
 document.querySelectorAll('[data-copy]').forEach((button) => {
@@ -349,7 +384,7 @@ document.addEventListener('click', async (event) => {
   button.disabled = true;
   try { await fetch(forget ? '/api/unpair' : '/api/pairing-code', { method: 'POST', headers: auth }); }
   catch (err) { /* the redraw below shows what is true now */ }
-  refresh();
+  catchUp();
 });
 `;
   return page('Claude Echo Bridge', body, nonce, script);

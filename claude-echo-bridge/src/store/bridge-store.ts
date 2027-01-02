@@ -332,6 +332,8 @@ export class BridgeStore implements BridgeStoreApi {
       delete meta.pairFails;
       delete meta.pairFailsSince;
       delete meta.pairLockedUntil;
+      // A code of its own that was misheard is no longer a problem. A note about another skill stays.
+      if (meta.lastError?.where === 'alexa-check' && meta.lastError.message.includes(skillId)) delete meta.lastError;
       await this.kv.put(KEY.meta, meta);
       return 'paired';
     }

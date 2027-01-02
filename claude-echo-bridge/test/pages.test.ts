@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { dashboardPage, landingPage, voiceModelText } from '../src/web/pages';
+import { dashboardLists, dashboardPage, landingPage, voiceModelFile, voiceModelText } from '../src/web/pages';
 import { buildStatus } from '../src/web/status';
 import { makeDeps } from './helpers/deps';
 
@@ -19,6 +19,18 @@ async function pair(deps: Deps) {
   expect(await deps.store.tryPair('amzn1.ask.skill.mine', code)).toBe('paired');
 }
 
+async function callFromClaude(deps: Deps) {
+  await deps.store.bump('mcpCalls', { lastMcpAt: deps.now() });
+}
+
+const CARDS = { 'Connect your Echo': 'echo', 'Pair your Echo': 'code', 'Alexa skill': 'skill', 'Claude → Echo': 'lists', 'Connect your Claudes': 'claudes', 'Say something on the Echo': 'say' };
+/** The cards of a page in the order they are shown, each once. */
+function cards(page: string): string[] {
+  const found = Object.entries(CARDS).map(([heading, name]) => ({ name, at: page.indexOf(`<h2>${heading}`), last: page.lastIndexOf(`<h2>${heading}`) })).filter(({ at }) => at >= 0);
+  for (const { name, at, last } of found) expect(at, `${name} is shown once`).toBe(last);
+  return found.sort((a, b) => a.at - b.at).map(({ name }) => name);
+}
+
 /** The text a [data-copy] button puts on the clipboard: what a browser reads as the element's textContent. */
 function copied(page: string, id: string): string {
   const match = new RegExp(`<(code|pre) id="${id}"[^>]*>([\\s\\S]*?)</\\1>`).exec(page);
@@ -27,28 +39,47 @@ function copied(page: string, id: string): string {
 }
 
 describe('setting up from the dashboard', () => {
-  it('starts with the Amazon steps, then the pairing code, then the Claudes', async () => {
-    const page = await html(makeDeps());
-    const order = ['<h2>Connect your Echo</h2>', '<h2>Pair your Echo</h2>', '<h2>Connect your Claudes</h2>', '<h2>Say something on the Echo</h2>'].map((heading) => page.indexOf(heading));
-    expect(order.every((at) => at > 0)).toBe(true);
-    expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(page).toContain('<details open>');
+  it('puts the next step first and moves what is done to the end', async () => {
+    const fresh = makeDeps();
+    expect(cards(await html(fresh))).toEqual(['echo', 'code', 'lists', 'claudes', 'say']);
+    expect(await html(fresh)).toContain("<details open>\n<summary>Six steps on Amazon's site");
+
+    await pair(fresh);
+    expect(cards(await html(fresh))).toEqual(['claudes', 'lists', 'skill', 'say', 'echo']);
+    await callFromClaude(fresh);
+    const done = await html(fresh);
+    expect(cards(done)).toEqual(['lists', 'skill', 'say', 'claudes', 'echo']);
+    // The steps of both stay within reach, folded: an update of the voice model is pasted the same way.
+    expect(done).not.toContain('<details open>');
+    expect(done.match(/<summary>Done\. The steps, in case you need them again<\/summary>/g)).toHaveLength(2);
+    expect(done).toContain('data-copy="voice-model"');
+    expect(done).toContain('>Add it to Claude</a>');
+
+    const claudeFirst = makeDeps();
+    await callFromClaude(claudeFirst);
+    expect(cards(await html(claudeFirst))).toEqual(['echo', 'code', 'lists', 'say', 'claudes']);
   });
 
-  it('moves each part out of the way once it is done', async () => {
+  it('lets an open page see that a step was done since it was made', async () => {
     const deps = makeDeps();
-    await pair(deps);
-    await deps.store.bump('mcpCalls', { lastMcpAt: deps.now() });
-    const page = await html(deps);
-    const say = page.indexOf('<h2>Say something on the Echo</h2>');
-    expect(page.indexOf('<h2>Connect your Claudes</h2>')).toBeGreaterThan(say);
-    expect(page.indexOf('<h2>Connect your Echo</h2>')).toBeGreaterThan(say);
-    expect(page.split('<h2>Connect your Echo</h2>')).toHaveLength(2);
-    expect(page.split('<h2>Connect your Claudes</h2>')).toHaveLength(2);
-    expect(page).toContain('<details>');
-    expect(page).not.toContain('<details open>');
-    // The steps stay within reach: an update of the voice model is pasted the same way.
-    expect(page).toContain('data-copy="voice-model"');
+    const marker = async () => /data-setup="([^"]*)"/.exec(dashboardLists(await buildStatus(deps, { pairingCode: true })))?.[1];
+    const made = async () => /const setup = ("[^"]*");/.exec(await html(deps))?.[1];
+    const seen: unknown[] = [];
+    for (const step of [async () => {}, () => pair(deps), () => callFromClaude(deps), () => deps.store.unpair()]) {
+      await step();
+      expect(JSON.parse((await made())!)).toBe(await marker());
+      seen.push(await marker());
+    }
+    expect(seen).toEqual(['', 'echo', 'echo claudes', 'claudes']);
+  });
+
+  it('offers the voice model as a file too, with the same text', async () => {
+    const page = await html(makeDeps());
+    expect(page).toContain('<a href="?part=voice-model" download="voice-model.json">');
+    const file = voiceModelFile('Claude Bridge');
+    expect(file.headers.get('content-disposition')).toBe('attachment; filename="voice-model.json"');
+    expect(file.headers.get('content-type')).toContain('application/json');
+    expect(await file.text()).toBe(copied(page, 'voice-model'));
   });
 
   it('copies the addresses and the very voice model that is in the repository', async () => {
@@ -90,14 +121,33 @@ describe('setting up from the dashboard', () => {
     }
   });
 
-  it('tells no other site the address of this page, which holds the token', async () => {
+  it('opens Claude with the name and the address of the connector filled in', async () => {
+    const page = await html(makeDeps());
+    const link = /<a class="button" href="([^"]+)"[^>]*>Add it to Claude<\/a>/.exec(page)![1]!.replace(/&amp;/g, '&');
+    const url = new URL(link);
+    expect(url.origin + url.pathname).toBe('https://claude.ai/customize/connectors');
+    expect(Object.fromEntries(url.searchParams)).toEqual({ modal: 'add-custom-connector', connectorName: 'Echo Bridge', connectorUrl: copied(page, 'connector') });
+  });
+
+  it('gives the token to no other site, except to Claude in the address of its own connector', async () => {
     const response = await open(makeDeps());
     expect(response.headers.get('referrer-policy')).toBe('no-referrer');
-    const links = [...(await response.text()).matchAll(/<a [^>]*>/g)].map((match) => match[0]);
-    expect(links).toHaveLength(2);
-    for (const link of links) {
-      expect(link).toContain('rel="noopener noreferrer"');
-      expect(link).not.toContain(TOKEN);
+    const away = [...(await response.text()).matchAll(/<a [^>]*href="https?:[^>]*>/g)].map((match) => match[0]);
+    expect(away).toHaveLength(3);
+    for (const link of away) expect(link).toContain('rel="noopener noreferrer"');
+    const withToken = away.filter((link) => link.includes(TOKEN));
+    expect(withToken).toHaveLength(1);
+    expect(withToken[0]).toContain('href="https://claude.ai/');
+  });
+});
+
+describe('the scripts of both pages', () => {
+  it('can be read by a browser, whatever the token and the name of the skill', async () => {
+    const pages = [await landingPage(true, 'n').text(), await html(makeDeps()), await html(makeDeps({ env: { SKILL_NAME: '</script>`${x}\\' } }))];
+    for (const page of pages) {
+      const scripts = [...page.matchAll(/<script nonce="[^"]+">([\s\S]*?)<\/script>/g)].map((match) => match[1]!);
+      expect(scripts).toHaveLength(1);
+      expect(() => new Function(scripts[0]!)).not.toThrow();
     }
   });
 });

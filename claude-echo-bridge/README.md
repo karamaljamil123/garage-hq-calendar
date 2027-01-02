@@ -70,7 +70,7 @@ npx wrangler secret put ANTHROPIC_API_KEY   # optional: live spoken answers
 
 ### Check it
 
-Open `https://YOUR-BRIDGE/app/YOUR-TOKEN` in a browser. That is your dashboard. It walks you through the next two steps, with buttons that copy the voice model and your own addresses, and it shows the pairing code you will say to your Echo. Once those steps are done, it shows what is connected and everything that passed through.
+Open `https://YOUR-BRIDGE/app/YOUR-TOKEN` in a browser. That is your dashboard. (Opening just `https://YOUR-BRIDGE` works too: it asks for the token.) It walks you through the next two steps, with the voice model and your own addresses ready to copy, and it shows the pairing code you will say to your Echo. Once those steps are done, it shows what is connected and everything that passed through.
 
 Never put the bridge's address together with its token, or any key, in a file in a repository.
 
@@ -80,12 +80,12 @@ The skill needs your bridge's address, so do step 1 first. There are two ways to
 
 ### Route A: in the developer console
 
-Your dashboard lists these same steps with your bridge's address filled in and a button that copies the voice model. That is the easier place to follow them, above all on a phone.
+Your dashboard lists these same steps with your bridge's address filled in and the voice model ready to copy or to save as a file. That is the easier place to follow them, above all on a phone.
 
 1. Go to the [Alexa developer console](https://developer.amazon.com/alexa/console/ask) and sign in with **the same Amazon account your Echo uses**. The first time, Amazon asks you to register as a developer: a short form, free of charge.
 2. **Create Skill**. Name it `Claude Bridge`. For the language, pick the one your Echo is set to (Alexa app → Devices → your Echo → Settings → Language). It has to be one of the five kinds of English in step 4; an Echo set to another language has to be switched to English there first. Then **Next**.
 3. Choose **Other**, the **Custom** model and **Provision your own** hosting, then **Next**. Pick the **Start from Scratch** template, then **Next**. On the review page select **Create Skill** and wait until the console says the build has finished.
-4. In the left menu open **Interaction Model → JSON Editor**. Replace everything there with the contents of the file for your language from [`alexa/models/`](alexa/models/) (`en-US.json`, `en-GB.json`, `en-CA.json`, `en-AU.json` or `en-IN.json`). Save, then **Build skill**.
+4. In the left menu open **Interaction Model → JSON Editor**. Replace everything there with the contents of the file for your language from [`alexa/models/`](alexa/models/) (`en-US.json`, `en-GB.json`, `en-CA.json`, `en-AU.json` or `en-IN.json`), or choose the file itself under "Drag and drop a .json file". Save, then **Build skill**, and wait until the console says the build has finished.
 5. In the left menu open **Endpoint**. Choose **HTTPS**. As the default region enter `https://YOUR-BRIDGE/alexa`. In the certificate box below it choose **"My development endpoint is a sub-domain of a domain that has a wildcard certificate from a certificate authority"**. Save.
 6. Open the **Test** tab and switch testing from **Off** to **Development**.
 
@@ -122,7 +122,7 @@ Why the code: anyone can create an Alexa skill and point it at an address, so th
 
 ## 3. Connect your Claudes
 
-**Claude apps (web, desktop, phone) and Cowork.** Open [claude.ai/customize/connectors](https://claude.ai/customize/connectors). Select **Add**, then **Add custom connector**. Paste the connector address from your dashboard and select **Continue**:
+**Claude apps (web, desktop, phone) and Cowork.** The quick way is the **Add it to Claude** button on your dashboard: it opens Claude with the name and the address filled in, and you only confirm. (The address, token included, is part of that link; Claude keeps it as the connector's address in any case.) By hand: open [claude.ai/customize/connectors](https://claude.ai/customize/connectors). Select **Add**, then **Add custom connector**. Paste the connector address from your dashboard and select **Continue**:
 
 ```
 https://YOUR-BRIDGE/mcp/YOUR-TOKEN
@@ -206,6 +206,7 @@ All settings are Worker secrets. Add or change one with `npx wrangler secret put
 | `VOICE_INSTRUCTIONS` | A few sentences about you for the voice Claude, for example where you live and which units you use. |
 | `ALEXA_SKILL_ID` | Names the one skill the bridge accepts (`amzn1.ask.skill…`, shown in the developer console and printed by the one-command route). With it set, no pairing code is needed. If it names the wrong skill, yours is refused until you correct or remove it. |
 | `SKILL_NAME` | Only if you [changed the name you say](#changing-the-name-you-say): the new name, so that the Echo's hints, the dashboard and the Claude tools use it too. |
+| `BRIDGE_STORE` | Only to start again with an empty bridge: any new name, for example `second`, begins with no messages, no history and no paired skill. What was stored before stays under the earlier name (`bridge` if you never set one) and comes back when you return to it. |
 | `VOICEMONKEY_TOKEN`, `VOICEMONKEY_DEVICE` | Speak messages at once through Voice Monkey. |
 | `ALEXA_CLIENT_ID`, `ALEXA_CLIENT_SECRET` | Ring the Echo through Alexa notifications. |
 
