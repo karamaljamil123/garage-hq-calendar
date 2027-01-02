@@ -12,7 +12,7 @@ import numpy as np
 SR = 48000
 RNG = np.random.default_rng(4)
 BEAT = 10 / 24                              # 144 beats a minute: three bars of eight fill the ten seconds after the cut
-LOUDNESS, PEAK = -14.0, -2.0                # LUFS, and dB for the highest peak (encoding adds a few tenths to it)
+LOUDNESS, PEAK = -14.0, -3.0                # LUFS, and dB for the highest peak (encoding can add up to 1 dB, most at the hit)
 BELOW = 8.0                                 # dB between the music and the clip's own sound
 MOST = 30.0                                 # highest gain, so that a nearly silent clip is not blown up to noise
 

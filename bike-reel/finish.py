@@ -9,7 +9,6 @@ the 3D program and the question drawn on top, a hard cut, then the clip with a l
 The sound comes from sound.py.
 """
 import argparse
-import glob
 import json
 import os
 import subprocess
@@ -278,9 +277,11 @@ def plain(a, i):
 # ------------------------------------------------------------------------------------------- the clip
 def probe(path):
     """Frame rate, length in seconds, colour matrix, and how much later than the sound the picture starts."""
-    r = subprocess.run(['ffprobe', '-v', 'error', '-show_streams', '-show_format', '-of', 'json', path], check=True, stdout=subprocess.PIPE)
+    r = subprocess.run(['ffprobe', '-v', 'error', '-show_streams', '-show_format', '-of', 'json', path], stdout=subprocess.PIPE)
     info = json.loads(r.stdout)
-    v = next(s for s in info['streams'] if s['codec_type'] == 'video')
+    v = next((s for s in info.get('streams', []) if s['codec_type'] == 'video'), None)
+    if not v:
+        sys.exit(f'{path} is not a video that can be read')
     rate = mean = Fraction(v['avg_frame_rate'])
     for r in (Fraction(v['r_frame_rate']), mean):                    # the usual rate next to the mean, or to the time grid
         near = min(RATES, key=lambda x: abs(x - r))
@@ -338,10 +339,11 @@ def main():
     total = before + after
     print(f'{W} x {H}, {float(rate):.3f} frames a second, {before} + {after} frames, {float(total / rate):.3f} s')
 
-    fps = Fraction(json.load(open(os.path.join(a.opening, 'info.json')))['fps'])
-    count = len(glob.glob(os.path.join(a.opening, 'i[0-9]*.png')))
+    info = json.load(open(os.path.join(a.opening, 'info.json')))
+    fps, count = Fraction(info['fps']), info['frames']               # the folder may hold more pictures, from an earlier longer run
     overlay = window(a.bike_name)
-    box = question(a.text) if a.text else None
+    box = question(a.text) if a.text.strip('| ') else None
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
 
     @lru_cache(4)
     def opening_frame(k):
@@ -385,7 +387,8 @@ def main():
         if a.sound != 'none':
             wav = os.path.join(tmp, 'sound.wav')
             sound.write(wav, sound.make(a.sound, float(before / rate), float(total / rate), a.clip, float(first / rate) + clip['late']))
-            cmd += ['-i', wav, '-c:a', 'aac', '-b:a', '256k']
+            # pns would replace the noise of the hit by other noise, with peaks far above the limit
+            cmd += ['-i', wav, '-c:a', 'aac', '-b:a', '320k', '-aac_pns', '0']
         cmd += ['-vf', 'scale=out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd,format=yuv420p', '-c:v', 'libx264', '-preset', 'medium',
                 '-crf', '17', '-profile:v', 'high', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
                 '-movflags', '+faststart', a.out]

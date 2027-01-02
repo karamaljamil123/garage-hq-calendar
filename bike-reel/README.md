@@ -35,9 +35,9 @@ Before you post: on the reel you are copying, tap the sound and choose "Use audi
 | 8. Join both parts, add the text, film look and sound | `finish.py` | nothing |
 
 ```
-pip install numpy pillow scipy opencv-python-headless onnxruntime py7zr      # and ffmpeg
+pip install numpy pillow pillow-heif scipy opencv-python-headless onnxruntime py7zr      # and ffmpeg
 
-python letters.py --clip front.jpg --out front_blank.png --plate 300,560,470,585,465,628,296,600
+python letters.py --clip front.jpg --out front_blank.jpg --plate 300,560,470,585,465,628,296,600      # every photo, also without a plate
 
 python even.py --clip clip.mp4 --out even.mp4
 python onetake.py find even.mp4 work/          # lists the jumps; none: go on with even.mp4

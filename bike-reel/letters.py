@@ -1,12 +1,13 @@
 """Smooths away garbled lettering on a plain part of the bike, such as a brake caliper, and blanks number plates.
 
-    pip install numpy opencv-python-headless        (ffmpeg must be installed too)
+    pip install numpy opencv-python-headless pillow        (pillow-heif for HEIC photos; ffmpeg must be installed too)
     python letters.py --clip in.mp4 --out out.mp4 --spot 100:60-122:247,1126,258,1126,243,1195,232,1190
     python letters.py --clip photo.jpg --out plain.png --spot 1512,1121,1530,1127,1504,1214,1486,1207
-    python letters.py --clip photo.jpg --out blank.png --plate 300,560,470,585,465,628,296,600
+    python letters.py --clip photo.jpg --out blank.jpg --plate 300,560,470,585,465,628,296,600
 
 In a picture a spot is the four corners around the letters, in pixels, one after the other around the edge. --plate
-takes the corners of a number plate and fills it with its own colour; what comes out holds no location data either.
+takes the corners of a number plate and fills it with its own colour. What comes out holds no location data; a picture
+without --spot and --plate is copied just for that.
 In a clip two things come before them: a picture in which the letters are easy to see, and the first and last
 picture in which they show. Pictures are counted from 1. Several --spot are possible. Run it before snow.py, as
 flakes in front of the letters would disturb it.
@@ -20,9 +21,11 @@ import json
 import subprocess
 import sys
 from fractions import Fraction
+from io import BytesIO
 
 import cv2
 import numpy as np
+from PIL import Image, ImageCms, ImageOps
 
 AROUND = 70                                 # pixels around the letters that are used to follow the part
 MARGIN = 4                                  # pixels added on every side of the spot
@@ -121,10 +124,29 @@ def blank(im, box):
     im[:] = np.clip(im + (colour - im) * soft + 0.5, 0, 255).astype(np.uint8)
 
 
+def photo(path):
+    """The photo the right way up. Phones save wide colours; what comes out has the usual ones, so no service misreads them."""
+    try:
+        import pillow_heif
+        pillow_heif.register_heif_opener()
+    except ImportError:
+        pass
+    try:
+        im = Image.open(path)
+        icc = im.info.get('icc_profile')
+        im = ImageOps.exif_transpose(im).convert('RGB')
+    except OSError:
+        sys.exit(f'{path} is not a picture that can be read. A HEIC photo needs "pip install pillow-heif", or save it as JPG.')
+    if icc:
+        try:
+            im = ImageCms.profileToProfile(im, ImageCms.ImageCmsProfile(BytesIO(icc)), ImageCms.createProfile('sRGB'))
+        except ImageCms.PyCMSError:
+            pass
+    return np.array(im)[:, :, ::-1].copy()
+
+
 def still(path, spots, plates, out):
-    im = cv2.imread(path)
-    if im is None:
-        sys.exit(f'{path} is not a picture that can be read. A HEIC photo has to be saved as JPG first.')
+    im = photo(path)
     planes = [p.copy() for p in cv2.split(cv2.cvtColor(im, cv2.COLOR_BGR2YCrCb))]
     before = [p.copy() for p in planes]
     for text in spots:
@@ -156,13 +178,11 @@ if __name__ == '__main__':
     ap.add_argument('--spot', action='append', default=[], help='may be given several times')
     ap.add_argument('--plate', action='append', default=[], help='corners of a number plate, single pictures only')
     a = ap.parse_args()
-    if not a.spot and not a.plate:
-        ap.error('give at least one --spot or --plate')
-    if a.clip.lower().endswith(('.png', '.jpg', '.jpeg', '.webp', '.heic')):
+    if a.clip.lower().endswith(('.png', '.jpg', '.jpeg', '.webp', '.heic', '.heif')):
         still(a.clip, a.spot, a.plate, a.out)
         sys.exit()
-    if a.plate:
-        ap.error('--plate works on single pictures only')
+    if a.plate or not a.spot:
+        ap.error('a clip needs at least one --spot; --plate works on single pictures only')
     pics, form = read(a.clip)
     h, w = form['height'], form['width']
     grey = pics[:, :h].copy()                       # following needs the letters, so it looks at the untouched pictures

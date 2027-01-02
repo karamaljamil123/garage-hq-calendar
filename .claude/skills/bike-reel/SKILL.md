@@ -12,7 +12,9 @@ description: Makes the 12 second "How Realistic Is This?" reel from photos of a 
    lettering and where it is, shape of the headlight, wheels, exhaust or battery, added parts. Look up the model's facts if
    a part is unclear. Never invent a part.
 2. **Protect the owner.** Before a photo goes to any outside service, cover number plates, faces and house numbers in a
-   copy, and take the location data out: `letters.py --plate` does both. Keep the originals out of the repository.
+   copy, and take the location data out. Run every photo through `letters.py`, with `--plate` where there is something
+   to cover; it also turns an iPhone's HEIC into JPG. If the plate shows in the front photo, use the covered copy for the
+   opening too. Keep the originals out of the repository.
 3. **Say the price, then wait.** Every clip costs credits. Name the service, the price and what is left, and start only
    after a yes. One clip per yes.
 4. **Make the clip** with the prompt in the README: 10 seconds, 9:16, the three to five best photos as references. Fill in

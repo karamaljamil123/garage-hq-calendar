@@ -185,21 +185,27 @@ def clean_edge(rgb, seen, r, reach, old):
     get the colour of the bike beside them. Without an old background only this last step is needed.
     r: pixels per pixel of the finished picture, reach: how many pixels deep the old background shines into the bike.
     """
-    blur = ndi.gaussian_filter
+    blur, grow, block = ndi.gaussian_filter, ndi.binary_dilation, np.ones((3, 3))
+    wide = grow(ndi.binary_erosion(seen > 0.5, block, 4), block, 7)                         # all but spokes and the like
 
     def mean(w, s):
         return blur(rgb * w[..., None], (s, s, 0)) / blur(w, s)[..., None]
 
     def bike(m):                                        # how deep inside the bike, 0..1, and the colour of the bike around here
         deep = np.clip((ndi.distance_transform_edt(m > 0.5).astype(np.float32) - 1) / reach, 0, 1)
-        return deep, mean(m ** 3 * (deep ** 2 + 0.02) * weight + 1e-9, 2.2 * r)
+        fore = mean(m ** 3 * (deep ** 2 + 0.02) * weight + 1e-9, 2.2 * r)
+        thin = grow((m > 0.5) & ~wide, block, 4)        # a spoke has its own colour, not that of the rim beside it
+        fore[thin] = mean(m ** 3 * weight * thin + 1e-9, 2.2 * r)[thin]
+        return deep, fore
     m = np.clip((seen - 0.2) / 0.6, 0, 1)
     weight = 1
     if old:
         w = np.clip(1 - 3 * blur(m, r), 0, 1) ** 2 + 1e-6                                   # background, without the blurred edge
+        w /= 1 + (((rgb - mean(w, 4 * r)) ** 2).sum(-1) / 0.01) ** 2                        # and without spokes the model missed
         back = mean(w, 4 * r)
         busy = (blur((rgb ** 2).sum(-1) * w, 4 * r) / blur(w, 4 * r) - (back ** 2).sum(-1)).clip(0)
-        near = tuple(ndi.distance_transform_edt(w < 0.2, return_distances=False, return_indices=True))
+        m = np.maximum(m, spokes(seen, wide, ((rgb - back) ** 2).sum(-1), busy, r))
+        near = tuple(ndi.distance_transform_edt(w < 0.05, return_distances=False, return_indices=True))
         back, busy = back[near], busy[near]             # inside the bike: of the background closest to it
         dist = ((rgb - back) ** 2).sum(-1)
         weight = dist ** 2 + 1e-4                       # thin parts: the pixels least like the background count
@@ -210,6 +216,23 @@ def clean_edge(rgb, seen, r, reach, old):
         m *= 1 - (1 - sure) * far / (far + 0.03 + 5 * busy) * (1 - like)                    # no verdict if both are alike
     deep, fore = bike(m)
     return fore + deep[..., None] * (rgb - fore), m
+
+
+def spokes(seen, wide, dist, busy, r):
+    """Finds thin straight lines that the model saw only in parts, such as the spokes of a wheel.
+
+    wide: the wide parts of the bike, dist: difference to the background, busy: unrest of the background. A spoke lies
+    inside the outline of the bike, not right beside a wide part, and differs clearly from the background. The same is
+    true for a joint in the floor behind the wheel, but at a spoke the model has at least a faint hint.
+    """
+    gy, gx = np.gradient(np.sqrt(dist) * ~wide)
+    xx, yy, xy = (ndi.gaussian_filter(v, 5 * r) for v in (gx * gx, gy * gy, gx * gy))
+    straight = np.hypot(xx - yy, 2 * xy) > 0.6 * (xx + yy)                                  # only one direction around here
+    missed = ndi.binary_fill_holes(seen > 0.5) & (seen < 0.5) & ~wide & straight & (dist > 0.01 + 12 * busy)
+    block = np.ones((3, 3))
+    lab, n = ndi.label(missed, block)
+    hint = ndi.mean(ndi.maximum_filter(seen, 3), lab, range(n + 1))
+    return ndi.binary_dilation(missed & (hint[lab] > 0.14), block)
 
 
 # ------------------------------------------------------------------------- contact points, camera
@@ -466,7 +489,7 @@ def main():
     bx0, by0 = int(s * x0 + dx) - e, int(s * y0 + dy) - e
     bw, bh = int(s * (x1 - x0)) + 2 * e, int(s * (y1 - y0)) + 2 * e
     src = ((bx0 - dx) / s, (by0 - dy) / s, (bx0 + bw - dx) / s, (by0 + bh - dy) / s)
-    pad = int(e / s) + 2                                # the bike may touch the edge of the photo
+    pad = int((e + 1) / s) + 1                          # the bike may touch the edge of the photo
     src = [v + pad for v in src]
 
     def take(q, beyond):
@@ -512,7 +535,8 @@ def main():
                    'contacts': [ends[0], ends[2]], 'crossing': ends[1],
                    'camera': {'solved': solved, 'lens_mm': lens, 'position_m': cam.pos.round(3).tolist(),
                               'turn_deg': round(float(np.degrees(cam.turn)), 2), 'tilt_deg': round(float(np.degrees(cam.tilt)), 2),
-                              'focal_px': round(float(cam.f), 1), 'centre_px': [round(float(cam.cx), 1), round(float(cam.cy), 1)]}}, f, indent=1)
+                              'focal_px': round(float(cam.f), 1),
+                              'centre_px': [round(float(cam.cx), 1), round(float(cam.cy), 1)]}}, f, indent=1)
     print(f'{n} pictures in {a.out} after {time.time() - t0:.0f} s')
 
 
