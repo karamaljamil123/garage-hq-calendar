@@ -1,3 +1,4 @@
+import voiceModel from '../../alexa/models/en-US.json';
 import { modelLabel } from '../claude/models';
 import type { StatusSnapshot } from '../types';
 import { ASKED_FOR_CODE, ago, escapeHtml as e } from '../util';
@@ -38,6 +39,10 @@ a{color:var(--accent)}
 @media (min-width:760px){.grid{grid-template-columns:1fr 1fr}}
 .copy{display:flex;gap:8px;align-items:center;margin:6px 0 12px}
 .copy code{flex:1;padding:7px 9px}
+ol.steps{margin:0 0 10px;padding-left:1.4em}
+ol.steps li{margin:0 0 14px;padding-left:4px}
+summary{cursor:pointer;margin-bottom:10px;color:var(--dim)}
+pre{white-space:pre-wrap;word-break:break-all;max-height:180px;overflow:auto;margin:8px 0;padding:9px;border:1px solid var(--line);border-radius:8px;font:.8rem/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 #sent{min-height:1.4em;margin-top:8px}
 .code{font:600 2.1rem/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.14em;margin:8px 0 12px}
 `;
@@ -178,14 +183,78 @@ ${problem}
 ${s.skillId ? pairingCard(s) : ''}`;
 }
 
-/** GET /app/<token>  — the owner's dashboard. */
+/**
+ * What goes into Amazon's JSON editor, with the name this bridge's skill is opened by. The five files
+ * in alexa/models hold the same text, so one button serves every kind of English.
+ */
+export function voiceModelText(name: string): string {
+  const { interactionModel } = voiceModel;
+  const languageModel = { ...interactionModel.languageModel, invocationName: name.toLowerCase() };
+  return JSON.stringify({ ...voiceModel, interactionModel: { ...interactionModel, languageModel } });
+}
+
+/** A link away from the dashboard. This page's address holds the token, so the other site is never told it. */
+const away = (href: string, text: string) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+
+/** Creating the Alexa skill by hand, step by step: open until an Echo is paired, folded away after that. */
+function echoCard(s: StatusSnapshot, origin: string): string {
+  // A workers.dev address is covered by Cloudflare's wildcard certificate; a custom domain has its own.
+  const certificate = new URL(origin).hostname.endsWith('.workers.dev')
+    ? 'My development endpoint is a sub-domain of a domain that has a wildcard certificate from a certificate authority'
+    : 'My development endpoint has a certificate from a trusted certificate authority';
+  return `<div class="card">
+<h2>Connect your Echo</h2>
+<details${s.skillId ? '' : ' open'}>
+<summary>${s.skillId ? 'Done. The steps, in case you need them again' : "Six steps on Amazon's site"}</summary>
+<ol class="steps">
+<li>Open the ${away('https://developer.amazon.com/alexa/console/ask', 'Alexa developer console')} and sign in with <b>the Amazon account your Echo uses</b>. The first time, Amazon asks you to fill in a short developer form; it is free.</li>
+<li>Select <b>Create Skill</b>. Name it <b>${e(s.skillName)}</b>, choose the kind of English your Echo is set to, then <b>Next</b>.</li>
+<li>Choose <b>Other</b>, <b>Custom</b> and <b>Provision your own</b>, then <b>Next</b>. Choose <b>Start from Scratch</b>, then <b>Next</b>, then <b>Create Skill</b>. Wait until it says the build has finished.</li>
+<li>In the left menu open <b>Interaction Model → JSON Editor</b>. Replace everything in it with the voice model, then <b>Save</b> and <b>Build skill</b>.
+<div class="row"><button class="quiet" type="button" data-copy="voice-model">Copy the voice model</button></div>
+<pre id="voice-model" hidden>${e(voiceModelText(s.skillName))}</pre></li>
+<li>In the left menu open <b>Endpoint</b> and choose <b>HTTPS</b>. Paste this address as the default region:
+<div class="copy"><code id="alexa">${e(origin)}/alexa</code><button class="quiet" type="button" data-copy="alexa">Copy</button></div>
+In the box below it choose <b>“${certificate}”</b>, then <b>Save</b>.</li>
+<li>Open the <b>Test</b> tab and switch testing from <b>Off</b> to <b>Development</b>.</li>
+</ol>
+${
+    s.skillId
+      ? ''
+      : `<p>Then say <b>“Alexa, open ${e(s.skillName)}”</b> and, when it asks, the six digits shown below under “Pair your Echo”. The bridge trusts no skill before that, because anyone can point a skill at an address.</p>
+<p class="meta">Amazon's site is made for computers. On an iPhone, open the page menu beside the address and choose Request Desktop Website.</p>`
+  }
+</details>
+</div>`;
+}
+
+/** Adding the connector to the Claude apps and to Claude Code. */
+function claudeCard(origin: string, token: string): string {
+  return `<div class="card">
+<h2>Connect your Claudes</h2>
+<ol class="steps">
+<li>Open ${away('https://claude.ai/customize/connectors', "Claude's connector settings")}; on a phone use the browser, not the app. Select <b>Add</b>, then <b>Add custom connector</b>.</li>
+<li>Paste this address, then <b>Continue</b>:
+<div class="copy"><code id="connector">${e(origin)}/mcp/${e(token)}</code><button class="quiet" type="button" data-copy="connector">Copy</button></div></li>
+<li>Name it <b>Echo Bridge</b>. For the sign-in choice keep what is marked <b>Detected</b>, or choose <b>No sign-in</b>. Select <b>Add</b>, and <b>Connect</b> if that button appears.</li>
+</ol>
+<p>That covers every Claude app you are signed in to. The address contains your token, so treat it like a password.</p>
+<p>Claude Code picks the connector up by itself when it is signed in with your Claude account. If yours is not, run this in a terminal:</p>
+<div class="copy"><code id="cli">claude mcp add --transport http --scope user echo-bridge ${e(origin)}/mcp --header "Authorization: Bearer ${e(token)}"</code><button class="quiet" type="button" data-copy="cli">Copy</button></div>
+</div>`;
+}
+
+/** GET /app/<token>  — the owner's dashboard. Setup that is still to be done comes before what is not. */
 export function dashboardPage(s: StatusSnapshot, origin: string, token: string, nonce: string): Response {
-  const connector = `${origin}/mcp/${token}`;
+  const echo = echoCard(s, origin);
+  const claudes = claudeCard(origin, token);
+  const claudesDone = s.lastMcpAt !== undefined;
 
   const body = `<h1>Claude Echo Bridge</h1>
 <p class="dim">Your Claudes on one side, your Echo on the other. This page is private to whoever has the link.</p>
+${s.skillId ? '' : echo}
 <div id="live">${dashboardLists(s)}</div>
-
+${claudesDone ? '' : claudes}
 <div class="card">
 <h2>Say something on the Echo</h2>
 <label for="text">Message</label>
@@ -199,21 +268,8 @@ export function dashboardPage(s: StatusSnapshot, origin: string, token: string, 
 </div>
 <div id="sent" class="meta" role="status" aria-live="polite"></div>
 </div>
-
-<div class="card">
-<h2>Connect your Claudes</h2>
-<p>Claude apps (web, desktop, phone) and Cowork: open <code>claude.ai/customize/connectors</code>, add a custom connector, and paste this address. It contains your token, so treat it like a password.</p>
-<div class="copy"><code id="connector">${e(connector)}</code><button class="quiet" type="button" data-copy="connector">Copy</button></div>
-<p>Claude Code picks that connector up by itself when it is signed in with your Claude account. If yours is not, run this in a terminal:</p>
-<div class="copy"><code id="cli">claude mcp add --transport http --scope user echo-bridge ${e(origin)}/mcp --header "Authorization: Bearer ${e(token)}"</code><button class="quiet" type="button" data-copy="cli">Copy</button></div>
-</div>
-
-<div class="card">
-<h2>Connect your Echo</h2>
-<p>In the Alexa developer console, the skill's endpoint is:</p>
-<div class="copy"><code id="alexa">${e(origin)}/alexa</code><button class="quiet" type="button" data-copy="alexa">Copy</button></div>
-<p>Anyone can point an Alexa skill at an address, so the bridge trusts a skill only after it has said the pairing code from this page. Which skill is paired is shown above with the rest of the status.</p>
-</div>`;
+${claudesDone ? claudes : ''}
+${s.skillId ? echo : ''}`;
 
   const script = `
 const token = ${JSON.stringify(token).replace(/</g, '\\u003c')};
@@ -243,11 +299,15 @@ $('send').addEventListener('click', async () => {
     if (res.ok) { $('text').value = ''; refresh(); }
   } catch (err) { $('sent').textContent = 'Could not reach the bridge.'; }
 });
-document.querySelectorAll('[data-copy]').forEach((button) => button.addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText($(button.dataset.copy).textContent); button.textContent = 'Copied'; }
-  catch (err) { button.textContent = 'Select and copy'; }
-  setTimeout(() => { button.textContent = 'Copy'; }, 1600);
-}));
+document.querySelectorAll('[data-copy]').forEach((button) => {
+  const label = button.textContent;
+  button.addEventListener('click', async () => {
+    const source = $(button.dataset.copy);
+    try { await navigator.clipboard.writeText(source.textContent); button.textContent = 'Copied'; }
+    catch (err) { source.hidden = false; button.textContent = 'Select and copy'; }
+    setTimeout(() => { button.textContent = label; }, 1600);
+  });
+});
 // The pairing buttons live in the part of the page that is redrawn, so listen on the page itself.
 document.addEventListener('click', async (event) => {
   const button = event.target instanceof Element ? event.target.closest('[data-action]') : null;

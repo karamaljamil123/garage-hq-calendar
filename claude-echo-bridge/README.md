@@ -56,7 +56,7 @@ You need Node.js 22.19 or newer.
 ```bash
 cd claude-echo-bridge
 npm install
-npx wrangler login
+npx wrangler login           # without a browser on this computer: npx wrangler login --device
 npx wrangler deploy          # prints your bridge's address
 
 # a good random token:
@@ -66,9 +66,11 @@ npx wrangler secret put BRIDGE_TOKEN        # paste the token
 npx wrangler secret put ANTHROPIC_API_KEY   # optional: live spoken answers
 ```
 
+`npx wrangler login --device` prints a link and a code. Open the link on any device within five minutes, sign in, check that it shows the same code, and approve it.
+
 ### Check it
 
-Open `https://YOUR-BRIDGE/app/YOUR-TOKEN` in a browser. That is your dashboard. It shows what is connected, everything that passed through, the exact addresses for the next two steps, and the pairing code you will say to your Echo in step 2.
+Open `https://YOUR-BRIDGE/app/YOUR-TOKEN` in a browser. That is your dashboard. It walks you through the next two steps, with buttons that copy the voice model and your own addresses, and it shows the pairing code you will say to your Echo. Once those steps are done, it shows what is connected and everything that passed through.
 
 Never put the bridge's address together with its token, or any key, in a file in a repository.
 
@@ -77,6 +79,8 @@ Never put the bridge's address together with its token, or any key, in a file in
 The skill needs your bridge's address, so do step 1 first. There are two ways to create it, and both end with the same last step: pairing.
 
 ### Route A: in the developer console
+
+Your dashboard lists these same steps with your bridge's address filled in and a button that copies the voice model. That is the easier place to follow them, above all on a phone.
 
 1. Go to the [Alexa developer console](https://developer.amazon.com/alexa/console/ask) and sign in with **the same Amazon account your Echo uses**. The first time, Amazon asks you to register as a developer: a short form, free of charge.
 2. **Create Skill**. Name it `Claude Bridge`. For the language, pick the one your Echo is set to (Alexa app → Devices → your Echo → Settings → Language). It has to be one of the five kinds of English in step 4; an Echo set to another language has to be switched to English there first. Then **Next**.
