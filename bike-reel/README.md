@@ -30,9 +30,10 @@ Before you post: on the reel you are copying, tap the sound and choose "Use audi
 | 3. Put back pictures the service has dropped | `even.py` | nothing |
 | 4. Close the jumps, if the clip has any | `onetake.py` | nothing |
 | 5. Smooth away garbled lettering, if there is any | `letters.py --spot` | nothing |
-| 6. Add falling snow and a little more light | `snow.py` | nothing |
-| 7. Put the bike from photo 1 into the grey 3D view | `opening.py` | nothing |
-| 8. Join both parts, add the text, film look and sound | `finish.py` | nothing |
+| 6. Give the camera one even walking pace | `flow.py` | nothing |
+| 7. Add falling snow and a little more light | `snow.py` | nothing |
+| 8. Put the bike from photo 1 into the grey 3D view | `opening.py` | nothing |
+| 9. Join both parts, add the text, film look and sound | `finish.py` | nothing |
 
 ```
 pip install numpy pillow pillow-heif scipy opencv-python-headless onnxruntime py7zr      # and ffmpeg
@@ -44,7 +45,8 @@ python onetake.py find even.mp4 work/          # lists the jumps; none: go on wi
 python onetake.py look work/                   # after checking the points in work/joins.json
 python onetake.py join work/ one_take.mp4
 python letters.py --clip one_take.mp4 --out plain.mp4 --spot 100:94-123:247,1125,259,1125,243,1196,231,1191
-python snow.py --clip plain.mp4 --out snow.mp4
+python flow.py --clip plain.mp4 --out flow.mp4
+python snow.py --clip flow.mp4 --out snow.mp4
 python opening.py --photo front.jpg --out opening/ --fps 30
 python finish.py --opening opening/ --clip snow.mp4 --out reel.mp4 --bike-name "BMW S 1000 RR"
 ```
@@ -56,6 +58,10 @@ and so on. Where the view changes a lot it finds few or none; those points are s
 
 `letters.py` needs the corners of the plate or of the lettering in pixels. Video models often garble small lettering, on
 brake calipers above all; a plain part looks better than a wrong name. On the green BMW it took six spots.
+
+`flow.py` is what makes it feel like walking there. Generated clips creep, rush and nearly stop again; on the green BMW the
+speed changed 3.4 times over within a quarter of a second, and 1.3 times at most afterwards. It takes six minutes or more.
+It comes before `snow.py`, so that the flakes fall at their own speed.
 
 `snow.py` needs no settings. With `--amount 2` the snow covers the bike in the close views; `--amount 0.7` is a little calmer.
 

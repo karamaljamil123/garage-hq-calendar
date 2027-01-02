@@ -55,7 +55,7 @@ def double(s):
 
 
 def network(path):
-    """The network as a function: two pictures (height, width, red green blue, 0..1) -> the one half way between them."""
+    """The network as a function: two pictures (height, width, red green blue, 0..1) -> one between them, usually half way."""
     import onnxruntime as ort
     if not os.path.exists(path):
         try:
@@ -79,11 +79,11 @@ def network(path):
     opt.log_severity_level = 3
     net = ort.InferenceSession(path, opt, providers=['CPUExecutionProvider'])
 
-    def between(a, b):
+    def between(a, b, part=0.5):
         h, w = a.shape[:2]
         wide = lambda p: cv2.copyMakeBorder(p, 0, -h % 64, 0, -w % 64, cv2.BORDER_REPLICATE).transpose(2, 0, 1)
         a, b = wide(a), wide(b)
-        x = np.concatenate([a, b, np.full((1, *a.shape[1:]), 0.5, np.float32)])[None].astype(np.float32)
+        x = np.concatenate([a, b, np.full((1, *a.shape[1:]), part, np.float32)])[None].astype(np.float32)
         return net.run(None, {'input': x})[0][0].transpose(1, 2, 0)[:h, :w]
     return between
 

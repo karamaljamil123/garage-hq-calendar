@@ -25,8 +25,9 @@ description: Makes the 12 second "How Realistic Is This?" reel from photos of a 
    Jumps: look at `pair_N.png`, correct the points in `joins.json`, run `look`, and when nothing is doubled any more
    `join`.
 7. **`letters.py`**, if lettering is garbled: brighten the pictures before looking for it, calipers and the tail are the
-   usual places. **`snow.py`** without settings, if little snow falls or the bike is dark; the black parts must stay
-   black. **`opening.py`** with the front photo, at the frame rate of the clip. **`finish.py`**.
+   usual places. **`flow.py`**, always: one even pace from the first step to the last, as if you were walking there. It
+   takes minutes, so run it in the background. **`snow.py`** without settings, if little snow falls or the bike is dark;
+   the black parts must stay black. **`opening.py`** with the front photo, at the frame rate of the clip. **`finish.py`**.
 8. **Check the reel**: 12.0 s, cut at exactly 2.0 s, text inside the picture, no jump after the cut, bike the same before
    and after the cut, sound neither silent nor distorted. Look at ten stills in full size.
 9. **Hand it over** with the file, and say: use the original reel's sound in Instagram (the cut fits it), mark it as made
