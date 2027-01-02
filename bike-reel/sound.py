@@ -3,8 +3,8 @@ into the cut, a low hit, a slow dark beat and wind. finish.py mixes it with the 
 
     python sound.py music.wav [cut in seconds] [length in seconds]        only the music
 """
+import argparse
 import subprocess
-import sys
 import wave
 
 import numpy as np
@@ -223,5 +223,9 @@ def write(path, x):
 
 
 if __name__ == '__main__':
-    cut, length = (float(v) for v in (sys.argv[2:4] + ['2', '12'][len(sys.argv) - 2:]))
-    write(sys.argv[1], make('music', cut, length, None, 0))
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('out')
+    ap.add_argument('cut', type=float, nargs='?', default=2, help='when the picture cuts, in seconds (default: 2)')
+    ap.add_argument('length', type=float, nargs='?', default=12, help='in seconds (default: 12)')
+    a = ap.parse_args()
+    write(a.out, make('music', a.cut, a.length, None, 0))
