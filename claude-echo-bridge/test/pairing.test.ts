@@ -98,6 +98,16 @@ describe('the pairing code', () => {
     expect(await store.tryPair(TEST_SKILL_ID, third.code)).toBe('paired');
   });
 
+  it('a new code clears the problems from before it, but not one with the requests themselves', async () => {
+    const problems = [`Alexa skill ${OTHER_SKILL} said a wrong pairing code.`, `Pairing was paused after too many wrong codes (last from Alexa skill ${OTHER_SKILL}).`, `Refused Alexa skill ${OTHER_SKILL}: this bridge is paired with a different skill.`];
+    for (const [problem, kept] of [...problems.map((problem) => [problem, false] as const), ['Refused a request to /alexa: the certificate chain is broken.', true] as const]) {
+      const { store } = makeStore();
+      await store.recordError('alexa-check', problem);
+      await store.unpair();
+      expect((await store.getMeta()).lastError !== undefined, problem).toBe(kept);
+    }
+  });
+
   it('once paired, a code of its own that was misheard is no longer a problem, but another skill guessing still is', async () => {
     for (const [who, where, kept] of [[TEST_SKILL_ID, 'alexa-check', false], [OTHER_SKILL, 'alexa-check', true], [TEST_SKILL_ID, 'claude', true]] as const) {
       const { store } = makeStore();
@@ -147,7 +157,7 @@ describe('a skill that is not paired', () => {
     return { deps, notes, send, code: async () => (await deps.store.pairingCode()).code };
   }
   const NOT_PAIRED = 'This skill is not paired with your Claude bridge yet. Open your bridge dashboard, then say the six digit pairing code it shows.';
-  const PAUSED = 'Too many wrong codes were tried, so pairing is paused for a while. Your bridge dashboard shows a new code and how to pair right away.';
+  const PAUSED = 'Too many wrong codes were tried, so pairing is paused for a while. To go on right away, open your bridge dashboard and select New code.';
 
   it('is asked for the code and told nothing else', async () => {
     const s = unpaired();
@@ -230,7 +240,7 @@ describe('a skill that is not paired', () => {
     for (let i = 1; i < PAIRING.maxFails; i += 1) last = await s.send(say(wrongCode(code)), OTHER_SKILL);
     expect(last.speech).toBe(PAUSED);
     expect(last.ended).toBe(true);
-    expect(s.notes[s.notes.length - 1]).toMatch(/^Pairing is paused after too many wrong codes \(last from Alexa skill amzn1\.ask\.skill\.someone-elses-skill\)/);
+    expect(s.notes[s.notes.length - 1]).toMatch(/^Pairing was paused after too many wrong codes \(last from Alexa skill amzn1\.ask\.skill\.someone-elses-skill\)/);
     // The owner hears why, and the right code does not work until the pause is over or a new code is made.
     expect((await s.send(launch())).speech).toBe(PAUSED);
     expect((await s.send(say(code))).speech).toBe(PAUSED);

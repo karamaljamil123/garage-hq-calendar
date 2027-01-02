@@ -157,8 +157,12 @@ function pairingCard(s: StatusSnapshot): string {
   } Until the code is said, your skill is a stranger to the bridge: it is told how to pair and nothing else. The code changes once it has been used. <button class="quiet" type="button" data-action="new-code">New code</button></p></div>`;
 }
 
-/** What is set up so far. The cards are laid out by it, so an open page is made anew once it changes. */
-const setupOf = (s: StatusSnapshot) => [s.skillId && 'echo', s.lastMcpAt !== undefined && 'claudes'].filter(Boolean).join(' ');
+/** A skill has called, so it exists: until it is paired, what is left is the code, not the steps at Amazon. */
+const skillMade = (s: StatusSnapshot) => Boolean(s.skillId) || s.lastAlexaAt !== undefined;
+
+/** What is set up so far, and the name in the steps. The cards are made from it, so an open page is made anew once it changes. */
+const setupOf = (s: StatusSnapshot) =>
+  [s.skillId ? 'echo' : skillMade(s) && 'skill', s.lastMcpAt !== undefined && 'claudes', s.claudeConfigured && 'voice', s.skillName].filter(Boolean).join(' ');
 
 /** The parts of the dashboard that change, re-fetched by the page while it is in view. */
 export function dashboardLists(s: StatusSnapshot): string {
@@ -191,7 +195,9 @@ export function dashboardLists(s: StatusSnapshot): string {
 
   const turnItems = turns.length
     ? turns.map((t) => `<li><div class="meta">${t.role === 'user' ? 'You' : 'Claude'} · ${e(ago(t.at, s.now))}</div><div>${e(t.text)}</div></li>`).join('')
-    : `<li class="dim">No voice conversation yet. Say “Alexa, open ${e(s.skillName)}”.</li>`;
+    : s.claudeConfigured
+      ? `<li class="dim">No voice conversation yet. Say “Alexa, open ${e(s.skillName)}”.</li>`
+      : '<li class="dim">Voice answers are off: they need a Claude API key. The steps are below, under “Turn on voice answers”.</li>';
 
   const pills = [
     s.skillId
@@ -210,7 +216,7 @@ export function dashboardLists(s: StatusSnapshot): string {
     : '';
 
   // The next setup step goes first; once paired, the skill's details move out of the way.
-  return `<div class="pills" data-setup="${setupOf(s)}">${pills}</div>
+  return `<div class="pills" data-setup="${e(setupOf(s))}">${pills}</div>
 ${s.skillId ? '' : pairingCard(s)}
 ${problem}
 <div class="grid">
@@ -241,7 +247,7 @@ export function voiceModelFile(name: string): Response {
 /** A link away from the dashboard. This page's address holds the token, so the other site is never told it. */
 const away = (href: string, text: string, style = '') => `<a${style && ` class="${style}"`} href="${e(href)}" target="_blank" rel="noopener noreferrer">${text}</a>`;
 
-/** Creating the Alexa skill by hand, step by step: open until an Echo is paired, folded away after that. */
+/** Creating the Alexa skill by hand, step by step: open until a skill has called, folded away after that. */
 function echoCard(s: StatusSnapshot, origin: string): string {
   // A workers.dev address is covered by Cloudflare's wildcard certificate; a custom domain has its own.
   const certificate = new URL(origin).hostname.endsWith('.workers.dev')
@@ -249,11 +255,11 @@ function echoCard(s: StatusSnapshot, origin: string): string {
     : 'My development endpoint has a certificate from a trusted certificate authority';
   return `<div class="card">
 <h2>Connect your Echo</h2>
-<details${s.skillId ? '' : ' open'}>
+<details${skillMade(s) ? '' : ' open'}>
 <summary>${s.skillId ? 'Done. The steps, in case you need them again' : "Six steps on Amazon's site"}</summary>
 <ol class="steps">
 <li>Open the ${away('https://developer.amazon.com/alexa/console/ask', 'Alexa developer console')} and sign in with <b>the Amazon account your Echo uses</b>. The first time, Amazon asks you to fill in a short developer form; it is free. Amazon's site is made for computers: on an iPhone, once it is open, tap the page menu beside the address and choose <b>Request Desktop Website</b> (on some iPhones it is behind the three dots there).</li>
-<li>Select <b>Create Skill</b>. Name it <b>${e(s.skillName)}</b>, choose the kind of English your Echo is set to (to see it: Alexa app → Devices → your Echo → Settings → Language), then <b>Next</b>.</li>
+<li>Select <b>Create Skill</b>. Name it <b>${e(s.skillName)}</b>, choose the kind of English your Echo is set to (to see it: Alexa app → Devices → your Echo → Settings → Language; if it is another language, switch it to English there first), then <b>Next</b>.</li>
 <li>Choose <b>Other</b>, <b>Custom</b> and <b>Provision your own</b>, then <b>Next</b>. Choose <b>Start from Scratch</b>, then <b>Next</b>, then <b>Create Skill</b>. Wait until it says the build has finished.</li>
 <li>In the left menu open <b>Interaction Model → JSON Editor</b>. Replace everything in it with the voice model:
 <div class="row"><button class="quiet" type="button" data-copy="voice-model">Copy the voice model</button></div>
@@ -265,7 +271,7 @@ In the box below it choose <b>“${certificate}”</b>, then <b>Save</b>.</li>
 <li>Open the <b>Test</b> tab and switch testing from <b>Off</b> to <b>Development</b>.</li>
 </ol>
 ${
-    s.skillId
+    skillMade(s)
       ? ''
       : `<p>Then say <b>“Alexa, open ${e(s.skillName)}”</b> and, when it asks, the six digits shown below under “Pair your Echo”. The bridge trusts no skill before that, because anyone can point a skill at an address.</p>`
   }
@@ -278,13 +284,14 @@ function claudeCard(s: StatusSnapshot, origin: string, token: string): string {
   // Claude's own link for this: it opens the "Add custom connector" dialog with both boxes filled in.
   const add = `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Echo%20Bridge&connectorUrl=${encodeURIComponent(`${origin}/mcp/${token}`)}`;
   const steps = `<p>${away(add, 'Add it to Claude', 'button')}</p>
-<p>Claude opens with the name and the address filled in. For the sign-in choice keep what is marked <b>Detected</b>, or choose <b>No sign-in</b>. Select <b>Add</b>, and <b>Connect</b> if that button appears. That covers every Claude app you are signed in to, and Claude Code when it is signed in with your Claude account.</p>
+<p>Claude opens with the name and the address filled in, and notes that they came from a link: this button. Select <b>Continue</b> if it is shown. For the sign-in choice keep what is marked <b>Detected</b>, or choose <b>No sign-in</b>. Select <b>Add</b>, and <b>Connect</b> if that button appears. That covers every Claude app you are signed in to, and Claude Code when it is signed in with your Claude account.</p>
 <p>To check it, tell any Claude: “Use Echo Bridge to tell me the kettle has boiled.” The message then shows on this page under “Claude → Echo”.</p>
 <details>
-<summary>If nothing opens, or the boxes are empty: the steps by hand</summary>
+<summary>If the Claude app opens instead, or the boxes are empty</summary>
+<p>This has to be done in the browser. If the app opens, come back here, hold the button and choose <b>Open in New Tab</b>. Or do it by hand:</p>
 <ol class="steps">
-<li>Open ${away('https://claude.ai/customize/connectors', "Claude's connector settings")}; on a phone use the browser, not the app. Select <b>Add</b>, then <b>Add custom connector</b>.</li>
-<li>Paste this address, then <b>Continue</b>:
+<li>Open ${away('https://claude.ai/customize/connectors', "Claude's connector settings")} in the browser. Select <b>Add</b>, then <b>Add custom connector</b>.</li>
+<li>Paste this address, then select <b>Continue</b> if it is shown:
 <div class="copy"><code id="connector">${e(origin)}/mcp/${e(token)}</code><button class="quiet" type="button" data-copy="connector">Copy</button></div></li>
 <li>Name it <b>Echo Bridge</b>. For the sign-in choice keep what is marked <b>Detected</b>, or choose <b>No sign-in</b>. Select <b>Add</b>, and <b>Connect</b> if that button appears.</li>
 </ol>
@@ -301,6 +308,22 @@ ${s.lastMcpAt === undefined ? steps : `<details>\n<summary>Done. The steps, in c
 </div>`;
 }
 
+/** Adding the key for voice answers, until there is one. The name is copied before the key, which is shown only once. */
+const KEY_CARD = `<div class="card">
+<h2>Turn on voice answers</h2>
+<p>Optional: messages, questions and notes work without them. To talk with Claude itself, the bridge needs a Claude API key. Anthropic bills it by use, apart from any Claude plan: about a cent for a typical answer.</p>
+<details>
+<summary>Three steps, whenever you like</summary>
+<ol class="steps">
+<li>Open ${away('https://dash.cloudflare.com/?to=/:account/workers-and-pages', 'Workers &amp; Pages at Cloudflare')}, select <b>claude-echo-bridge</b>, then <b>Settings</b>. Under <b>Variables and Secrets</b> select <b>Add</b>, choose the type <b>Secret</b> and give it this name:
+<div class="copy"><code id="key-name">ANTHROPIC_API_KEY</code><button class="quiet" type="button" data-copy="key-name">Copy</button></div></li>
+<li>Open ${away('https://platform.claude.com/settings/keys', 'the API keys page of the Claude Console')}, sign in and select <b>Create key</b>. Use is paid in advance, so buy a little credit there if it asks for it. Copy the key; it is shown only once.</li>
+<li>Back at Cloudflare, paste the key as the <b>Value</b> and select <b>Deploy</b>.</li>
+</ol>
+<p class="meta">Whoever has the key can spend your credit, so paste it there and nowhere else, not in a chat either.</p>
+</details>
+</div>`;
+
 /** GET /app/<token>  — the owner's dashboard. The next setup step comes first; what is done moves to the end. */
 export function dashboardPage(s: StatusSnapshot, origin: string, token: string, nonce: string): Response {
   const echo = echoCard(s, origin);
@@ -310,10 +333,11 @@ export function dashboardPage(s: StatusSnapshot, origin: string, token: string, 
 
   const body = `<h1>Claude Echo Bridge</h1>
 <p class="dim">Your Claudes on one side, your Echo on the other. This page is private to whoever has the link.</p>
-${echoDone ? '' : echo}
+${skillMade(s) ? '' : echo}
 ${echoDone && !claudesDone ? claudes : ''}
 <div id="live">${dashboardLists(s)}</div>
 ${echoDone || claudesDone ? '' : claudes}
+${s.claudeConfigured ? '' : KEY_CARD}
 <div class="card">
 <h2>Say something on the Echo</h2>
 <label for="text">Message</label>
@@ -328,7 +352,7 @@ ${echoDone || claudesDone ? '' : claudes}
 <div id="sent" class="meta" role="status" aria-live="polite"></div>
 </div>
 ${claudesDone ? claudes : ''}
-${echoDone ? echo : ''}`;
+${skillMade(s) ? echo : ''}`;
 
   const script = `
 const token = ${JSON.stringify(token).replace(/</g, '\\u003c')};
@@ -338,15 +362,14 @@ const setup = ${JSON.stringify(setupOf(s))};
 async function refresh() {
   if (document.hidden) return;
   try {
-    const res = await fetch(location.pathname + '?part=live', { headers: auth, cache: 'no-store' });
-    if (res.ok) $('live').innerHTML = await res.text();
+    const res = await fetch('?part=live', { headers: auth, cache: 'no-store' });
+    if (res.ok) { $('live').innerHTML = await res.text(); return true; }
   } catch (err) { /* offline: keep what is shown */ }
 }
 // Only the middle of the page is redrawn. Once a setup step is done the cards around it are out of date,
-// so the page is made anew, unless that would wipe a half-typed message.
+// so the page is made anew, unless that would wipe a half-typed message or the bridge cannot be reached.
 async function catchUp() {
-  await refresh();
-  if ($('live').querySelector('[data-setup]').dataset.setup !== setup && !$('text').value) { scrollTo(0, 0); location.reload(); }
+  if (await refresh() && $('live').querySelector('[data-setup]').dataset.setup !== setup && !$('text').value) { scrollTo(0, 0); location.reload(); }
 }
 setInterval(catchUp, 15000);
 document.addEventListener('visibilitychange', catchUp);

@@ -19,11 +19,15 @@ async function pair(deps: Deps) {
   expect(await deps.store.tryPair('amzn1.ask.skill.mine', code)).toBe('paired');
 }
 
+async function callFromEcho(deps: Deps) {
+  await deps.store.bump('alexaRequests', { lastAlexaAt: deps.now() });
+}
+
 async function callFromClaude(deps: Deps) {
   await deps.store.bump('mcpCalls', { lastMcpAt: deps.now() });
 }
 
-const CARDS = { 'Connect your Echo': 'echo', 'Pair your Echo': 'code', 'Alexa skill': 'skill', 'Claude → Echo': 'lists', 'Connect your Claudes': 'claudes', 'Say something on the Echo': 'say' };
+const CARDS = { 'Connect your Echo': 'echo', 'Pair your Echo': 'code', 'Alexa skill': 'skill', 'Claude → Echo': 'lists', 'Connect your Claudes': 'claudes', 'Turn on voice answers': 'key', 'Say something on the Echo': 'say' };
 /** The cards of a page in the order they are shown, each once. */
 function cards(page: string): string[] {
   const found = Object.entries(CARDS).map(([heading, name]) => ({ name, at: page.indexOf(`<h2>${heading}`), last: page.lastIndexOf(`<h2>${heading}`) })).filter(({ at }) => at >= 0);
@@ -44,6 +48,11 @@ describe('setting up from the dashboard', () => {
     expect(cards(await html(fresh))).toEqual(['echo', 'code', 'lists', 'claudes', 'say']);
     expect(await html(fresh)).toContain("<details open>\n<summary>Six steps on Amazon's site");
 
+    // A skill called, so it exists: now the code comes first.
+    await callFromEcho(fresh);
+    expect(cards(await html(fresh))).toEqual(['code', 'lists', 'claudes', 'say', 'echo']);
+    for (const gone of ['<details open>', 'shown below under “Pair your Echo”']) expect(await html(fresh)).not.toContain(gone);
+
     await pair(fresh);
     expect(cards(await html(fresh))).toEqual(['claudes', 'lists', 'skill', 'say', 'echo']);
     await callFromClaude(fresh);
@@ -55,22 +64,46 @@ describe('setting up from the dashboard', () => {
     expect(done).toContain('data-copy="voice-model"');
     expect(done).toContain('>Add it to Claude</a>');
 
+    // Forgetting the skill does not undo it at Amazon.
+    await fresh.store.unpair();
+    expect(cards(await html(fresh))).toEqual(['code', 'lists', 'say', 'claudes', 'echo']);
+
     const claudeFirst = makeDeps();
     await callFromClaude(claudeFirst);
     expect(cards(await html(claudeFirst))).toEqual(['echo', 'code', 'lists', 'say', 'claudes']);
   });
 
   it('lets an open page see that a step was done since it was made', async () => {
-    const deps = makeDeps();
+    const deps = makeDeps({ brainAvailable: false });
     const marker = async () => /data-setup="([^"]*)"/.exec(dashboardLists(await buildStatus(deps, { pairingCode: true })))?.[1];
     const made = async () => /const setup = ("[^"]*");/.exec(await html(deps))?.[1];
     const seen: unknown[] = [];
-    for (const step of [async () => {}, () => pair(deps), () => callFromClaude(deps), () => deps.store.unpair()]) {
+    for (const step of [async () => {}, () => callFromEcho(deps), () => pair(deps), () => callFromClaude(deps), () => deps.store.unpair(), async () => void Object.assign(deps.brain, { available: true }), async () => void (deps.env.SKILL_NAME = "Pat's Garage")]) {
       await step();
-      expect(JSON.parse((await made())!)).toBe(await marker());
+      expect(JSON.parse((await made())!)).toBe((await marker())!.replace('&#39;', "'"));
       seen.push(await marker());
     }
-    expect(seen).toEqual(['', 'echo', 'echo claudes', 'claudes']);
+    expect(seen).toEqual(['Claude Bridge', 'skill Claude Bridge', 'echo Claude Bridge', 'echo claudes Claude Bridge', 'skill claudes Claude Bridge', 'skill claudes voice Claude Bridge', 'skill claudes voice Pat&#39;s Garage']);
+  });
+
+  it('invites to a voice conversation only where one is possible, and says how to get there', async () => {
+    const invitation = 'No voice conversation yet. Say “Alexa, open Claude Bridge”.';
+    const withKey = await html(makeDeps());
+    expect(withKey).toContain(invitation);
+    expect(cards(withKey)).not.toContain('key');
+
+    const deps = makeDeps({ brainAvailable: false });
+    const keyless = await html(deps);
+    expect(keyless).not.toContain(invitation);
+    expect(keyless).toContain('they need a Claude API key. The steps are below, under “Turn on voice answers”.');
+    expect(cards(keyless)).toEqual(['echo', 'code', 'lists', 'claudes', 'key', 'say']);
+    expect(copied(keyless, 'key-name')).toBe('ANTHROPIC_API_KEY');
+    // The key is shown only once, and copying the name after it would push it off the clipboard.
+    expect(keyless.indexOf('data-copy="key-name"')).toBeLessThan(keyless.indexOf('Copy the key'));
+
+    await pair(deps);
+    await callFromClaude(deps);
+    expect(cards(await html(deps))).toEqual(['lists', 'skill', 'key', 'say', 'claudes', 'echo']);
   });
 
   it('offers the voice model as a file too, with the same text', async () => {
@@ -130,10 +163,10 @@ describe('setting up from the dashboard', () => {
   });
 
   it('gives the token to no other site, except to Claude in the address of its own connector', async () => {
-    const response = await open(makeDeps());
+    const response = await open(makeDeps({ brainAvailable: false }));
     expect(response.headers.get('referrer-policy')).toBe('no-referrer');
     const away = [...(await response.text()).matchAll(/<a [^>]*href="https?:[^>]*>/g)].map((match) => match[0]);
-    expect(away).toHaveLength(3);
+    expect(away).toHaveLength(5);
     for (const link of away) expect(link).toContain('rel="noopener noreferrer"');
     const withToken = away.filter((link) => link.includes(TOKEN));
     expect(withToken).toHaveLength(1);

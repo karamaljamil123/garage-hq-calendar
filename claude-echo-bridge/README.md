@@ -45,7 +45,7 @@ Every step here is a web page. It has not been tried on a phone's small screen.
    - Deploy command: `npx wrangler deploy`
 3. Select **Save and Deploy**. When it finishes, Cloudflare shows your bridge's address, like `https://claude-echo-bridge.YOUR-NAME.workers.dev`. You can find it again at any time: open the Worker, then **Settings → Domains & Routes**.
 4. Open the new Worker, then **Settings**. Under **Variables and Secrets** select **Add**, choose the type **Secret**, name it `BRIDGE_TOKEN`, paste your token and select **Deploy**.
-5. For spoken answers, add a second secret the same way: `ANTHROPIC_API_KEY`.
+5. For spoken answers, add a second secret the same way: `ANTHROPIC_API_KEY`. This can wait; your dashboard shows the steps under **Turn on voice answers**.
 
 From then on Cloudflare builds the bridge again whenever that branch changes. If the repository has other branches, open the Worker's **Settings → Build → Branch control** and clear **Enable Preview Builds**, so that a push to another branch does not start a build of the bridge.
 
@@ -122,13 +122,13 @@ Why the code: anyone can create an Alexa skill and point it at an address, so th
 
 ## 3. Connect your Claudes
 
-**Claude apps (web, desktop, phone) and Cowork.** The quick way is the **Add it to Claude** button on your dashboard: it opens Claude with the name and the address filled in, and you only confirm. (The address, token included, is part of that link; Claude keeps it as the connector's address in any case.) By hand: open [claude.ai/customize/connectors](https://claude.ai/customize/connectors). Select **Add**, then **Add custom connector**. Paste the connector address from your dashboard and select **Continue**:
+**Claude apps (web, desktop, phone) and Cowork.** The quick way is the **Add it to Claude** button on your dashboard: it opens Claude with the name and the address filled in, and you only confirm. Claude notes that they came from a link; that is the button. (The address, token included, is part of that link; Claude keeps it as the connector's address in any case.) By hand: open [claude.ai/customize/connectors](https://claude.ai/customize/connectors). Select **Add**, then **Add custom connector**. Paste the connector address from your dashboard and select **Continue** if it is shown:
 
 ```
 https://YOUR-BRIDGE/mcp/YOUR-TOKEN
 ```
 
-Name it `Echo Bridge`. For the sign-in choice, keep what Claude marks **Detected**; if nothing is marked, choose **No sign-in**. Select **Add**. If the connector then shows a **Connect** button, select it. On a phone, do this at claude.ai in the browser rather than in the app.
+Name it `Echo Bridge`. For the sign-in choice, keep what Claude marks **Detected**; if nothing is marked, choose **No sign-in**. Select **Add**. If the connector then shows a **Connect** button, select it. On a phone, do this at claude.ai in the browser rather than in the app. If the app opens anyway, hold the link and choose to open it in a new tab.
 
 The address contains your token, so treat it like a password. Connectors belong to your account, so adding it once covers every app you are signed in to.
 
@@ -345,7 +345,7 @@ Then set `SKILL_NAME` on the bridge to the same name (see [Settings](#settings))
 | **Last problem** says the bridge is paired with a different skill | You created the skill a second time. Select **Forget this skill** on the dashboard, open the skill again and say the new code. |
 | **Last problem** says the `ALEXA_SKILL_ID` setting names a different skill | The setting holds another skill's ID: a typing slip, or a skill you have since created again. Change `ALEXA_SKILL_ID` to the ID the developer console shows for your skill, or remove the setting and pair by code. |
 | "There was a problem with the requested skill's response", now and then | See the note on processor time under [Costs and limits](#costs-and-limits). |
-| "I can't answer that yet, because this bridge has no Claude API key" | Add `ANTHROPIC_API_KEY`. Messages, questions and notes work without it. |
+| "I can't answer that yet, because this bridge has no Claude API key" | Add `ANTHROPIC_API_KEY`; your dashboard shows how under **Turn on voice answers**. Messages, questions and notes work without it. |
 | "The bridge's Claude API key was rejected" | The key is wrong or was revoked. Create a new one in the Claude Console. |
 | A browser shows "The bridge has no usable access token yet" | `BRIDGE_TOKEN` is missing, shorter than 16 characters, or has characters in it that cannot be part of a web address. Use letters, digits, `-` and `_`. |
 | A browser shows "Not found" for the dashboard | The token in the address does not match `BRIDGE_TOKEN`. |

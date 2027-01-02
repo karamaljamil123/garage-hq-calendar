@@ -362,6 +362,8 @@ export class BridgeStore implements BridgeStoreApi {
     delete meta.pairFails;
     delete meta.pairFailsSince;
     delete meta.pairLockedUntil;
+    // Pairing starts again, so a wrong code, a pause or a refused skill from before is no longer a problem.
+    if (meta.lastError?.where === 'alexa-check' && meta.lastError.message.includes('Alexa skill')) delete meta.lastError;
     meta.pairCode = newPairCode();
     await this.kv.put(KEY.meta, meta);
     return this.pairingOf(meta);

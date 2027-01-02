@@ -63,7 +63,7 @@ export function spokenDigits(raw: string): string | null {
 const STOP_INTENTS = new Set(['AMAZON.StopIntent', 'AMAZON.CancelIntent', 'AMAZON.NavigateHomeIntent', 'AMAZON.NoIntent']);
 const ASK = 'Open your bridge dashboard, then say the six digit pairing code it shows.';
 const REPROMPT = 'Say the six digit pairing code from your bridge dashboard, or say stop.';
-const PAUSED = 'Too many wrong codes were tried, so pairing is paused for a while. Your bridge dashboard shows a new code and how to pair right away.';
+const PAUSED = 'Too many wrong codes were tried, so pairing is paused for a while. To go on right away, open your bridge dashboard and select New code.';
 
 /** Everything the user said in this request, whichever slot Alexa put it in. */
 function spokenText(envelope: AlexaEnvelope): string {
@@ -105,7 +105,7 @@ export async function handlePairing(
 
   const result = await deps.store.tryPair(skillId, digits);
   if (result === 'locked') {
-    note(`Pairing is paused after too many wrong codes (last from Alexa skill ${skillId.slice(0, 80)}). If that was not you, someone else's skill is calling this bridge; nothing was shared with it.`);
+    note(`Pairing was paused after too many wrong codes (last from Alexa skill ${skillId.slice(0, 80)}). If that was not you, someone else's skill is calling this bridge; nothing was shared with it.`);
     return renderTurn({ say: [PAUSED], end: true });
   }
   if (result === 'wrong') {

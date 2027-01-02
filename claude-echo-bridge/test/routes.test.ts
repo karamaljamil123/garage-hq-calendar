@@ -34,6 +34,8 @@ describe('the addresses of the bridge', () => {
     const file = await fetch(`/app/${TOKEN}?part=voice-model`);
     expect(file.headers.get('content-disposition')).toContain('voice-model.json');
     expect(JSON.parse(await file.text()).interactionModel.languageModel.invocationName).toBe('claude bridge');
+    const renamed = await bridge({ SKILL_NAME: 'Garage Helper' }).fetch(`/app/${TOKEN}?part=voice-model`);
+    expect(JSON.parse(await renamed.text()).interactionModel.languageModel.invocationName).toBe('garage helper');
   });
 
   it('keep everything in one store, and start empty under another name', async () => {
