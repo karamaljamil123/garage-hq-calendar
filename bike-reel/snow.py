@@ -3,8 +3,9 @@
     pip install numpy opencv-python-headless onnxruntime        (ffmpeg must be installed too)
     python snow.py --clip in.mp4 --out out.mp4 [--amount 1.0] [--light 1.0] [--seed 7] [--sheet sheet.png]
 
---amount 0 gives no snow, --light 0 leaves the exposure alone. Size, frame rate, number of frames and
-sound stay as they are.
+--amount 0 gives no snow, 1 a calm snowfall; with 2 it gets dense and covers much of the motorcycle in
+close views. --light 0 leaves the exposure alone. Size, frame rate, number of frames and sound stay as
+they are.
 
 How it works: a depth model says how near every part of the picture is. From that and from points
 followed from frame to frame the movement of the camera is worked out. The flakes then fall through
@@ -34,21 +35,23 @@ MODEL_SUM = '46c4e8eeda3a27f34701831b6a2ec7753d7b38779b215acb5633424703deed8f'
 LENS = 40                         # mm, for the 43.3 mm diagonal of full format
 SHUTTER = 1 / 55                  # seconds
 MIDDLE = .6                       # metres from the ground to the middle of a motorcycle, where the phone points
-BLUR_NEAR, BLUR_FAR = 14, 6       # blur in pixels per 1/metre away from the focus, at 1344 pixels height
+BLUR = 2, 5, 8                    # blur in pixels per 1/metre away from the focus, at 1344 pixels height: least, if it cannot be measured, most
+FAR = .1                          # 1/metre, where the trees are
 
 # snow
-DENSITY = 25                      # flakes per cubic metre
-SIZE_MIN, SIZE_MEAN, SIZE_MAX = 4, 11, 22           # mm
+DENSITY = 42                      # flakes per cubic metre
+SIZE_MIN, SIZE_MEAN, SIZE_MAX = 3, 8, 22            # mm
 SOLID = 2                         # how well a flake shows; 1 would be a full disc of its size
 SHINE = 1.15                      # brightness of a flake compared with the snow around it
+CLOSE = 2.2                       # times as many flakes while the camera is close, where little air fits into the picture
 FRONT = 1.7                       # metres; farther away than this the motorcycle gets fewer flakes in front of it
 WIND = .2                         # metres per second
 
 LUM = np.array([.2126, .7152, .0722], np.float32)
 _v = np.arange(256) / 255
 LINEAR = np.where(_v <= .04045, _v / 12.92, ((_v + .055) / 1.055) ** 2.4).astype(np.float32)
-_v = (np.arange(65536) / 65535) ** 2                                        # index: square root of light
-DISPLAY = (65535 * np.where(_v <= .0031308, _v * 12.92, 1.055 * _v ** (1 / 2.4) - .055)).astype(np.float32)
+_v = (np.arange(65536) / 65535) ** 2                                        # index: square root of light; ffmpeg counts 256 steps per 8 bit level
+DISPLAY = (65280 * np.where(_v <= .0031308, _v * 12.92, 1.055 * _v ** (1 / 2.4) - .055)).astype(np.float32)
 
 
 def ramp(x, a, b):
@@ -244,12 +247,13 @@ def follow(a, b):
 
 
 def camera(grey, near, nearest, cut, focal, pace):
-    """Turning (radians) and shifting (metres) of the scene around the camera, per frame.
+    """Turning (radians) and shifting (metres) of the scene around the camera from one picture to the next, and
+    how many times that far it goes there: 1, or 1.5 to 3 where the clip has lost pictures.
 
     Far points only show the turning, near points also the shifting, so the two can be told apart.
     """
     h, w = grey[0].shape
-    move, good = np.zeros((len(grey), 6)), np.zeros(len(grey))
+    move, good, way, far = np.zeros((len(grey), 6)), np.zeros(len(grey)), np.zeros(len(grey)), np.ones(len(grey))
     for i in range(1, len(grey)):
         if cut[i]:
             continue
@@ -270,16 +274,46 @@ def camera(grey, near, nearest, cut, focal, pace):
             miss = np.hypot(*(to - m @ k).reshape(2, -1)) * focal
             share = (1 + (miss / max(1.5 * np.median(miss), .2)) ** 2) ** -2
         move[i], good[i] = k, np.median(miss) < 2 and np.linalg.norm(k[3:]) < .08
-    good[0] = 0
-    if not good.any():
-        return move
-    # a single picture that jumps further than its neighbours is a missing frame, not a hasty step
-    size = np.linalg.norm(move[:, 3:], axis=1)
-    for i in np.flatnonzero(good):
-        side = [size[j] for j in range(max(1, i - 4), min(len(size), i + 5)) if j != i and good[j]]
-        if side and size[i] > 1.4 * np.median(side) + 1e-3:
+        way[i] = np.percentile(np.hypot(*(q - p).T), 75) * 384 / w
+    # a single picture that moves further than its neighbours follows after a lost one: the camera did not hurry
+    for i in np.flatnonzero(way):
+        side = [way[j] for j in range(max(1, i - 4), min(len(way), i + 5)) if j != i and way[j]]
+        usual = np.median(side) if len(side) > 3 else 99
+        if way[i] > 1.35 * usual + .3:
             good[i] = 0
-    return np.concatenate([ease(move[:, :3], 1.3 * pace, good), ease(move[:, 3:] * nearest[:, None], 3 * pace, good)], 1)
+            if usual > 1:                                                   # slower than that it cannot be told from a small jerk of the hand
+                far[i] = np.clip(round(2 * way[i] / usual) / 2, 1, 3)
+    if not good.any():
+        return move, far
+    return np.concatenate([ease(move[:, :3], 1.3 * pace, good), ease(move[:, 3:] * nearest[:, None], 3 * pace, good)], 1), far
+
+
+def lens_blur(grey, near, focus):
+    """How much the lens blurs, taken from the far things in the clip: snowflakes in front of soft trees have to be soft too.
+
+    An edge loses steepness when the picture is blurred a little more, the less the softer it already was.
+    The flakes get two thirds of that blur: with all of it hardly any snowfall would be left in the close views.
+    """
+    def steep(a, s):
+        a = cv2.GaussianBlur(a, (0, 0), s)
+        return cv2.magnitude(cv2.Sobel(a, cv2.CV_32F, 1, 0, ksize=3), cv2.Sobel(a, cv2.CV_32F, 0, 1, ksize=3))
+    h, w = grey[0].shape
+    up, down = 0, 0
+    for i in range(0, len(grey), max(1, len(grey) // 60)):
+        far = cv2.erode((cv2.resize(near[i].astype(np.float32), (w, h)) < .25).astype(np.uint8), np.ones((17, 17))) > 0
+        a = np.sqrt(grey[i].astype(np.float32) / 255)
+        one, three = steep(a, 1), steep(a, 3)
+        far &= one >= cv2.dilate(one, np.ones((5, 5)))
+        if focus[i] < FAR + .2 or far.sum() < 50:                           # focused too far away or too little to see
+            continue
+        far &= one > max(np.percentile(one[far], 70), .05)
+        if not far.any():
+            continue
+        q = np.clip(one[far] / np.maximum(three[far], 1e-6), 1.02, 2.99) ** 2
+        r = 2 * np.median(np.sqrt((9 - q) / (q - 1)))                       # radius of the blur
+        r, x = (r + .75 * min(r / 1.25, 1)) * 1344 / h, focus[i] - FAR
+        up, down = up + r * x, down + x * x
+    return float(np.clip(.65 * up / down, BLUR[0], BLUR[2])) if down else BLUR[1]
 
 
 # ------------------------------------------------------------------------------------------- light
@@ -319,7 +353,7 @@ class Light:
         self.level = np.clip(.5 * (mean @ LUM - y), -.15, .15)
         # the darker the dark half of the whole clip, the more it is lifted
         ev = np.log2(np.array([np.percentile(LINEAR[im[::4, ::4]] @ LUM, (15, 40)) for im in small]).mean(1) + 1e-4)
-        self.dark = float(np.clip(1.25 + .25 * (-6.5 - np.median(ev)), .5, 1.6))
+        self.dark = float(np.clip(.57 + .2 * (-5.4 - np.median(ev)), .2, .75))
 
     def __call__(self, pic, i):
         """8 bit picture -> light, brighter where it was dark."""
@@ -336,7 +370,7 @@ class Light:
         # stops to add for every brightness of the surroundings: most in the dark, little in the snow, none near white
         x = np.linspace(-12, 4, 8192)
         up = self.dark * (1 - ramp(x, -6, -1.6)) + .5 * (1 - ramp(x, -1.9, -.1))
-        up = 2 ** (s * up * (.75 + .25 * ramp(x, -9.5, -7)))                # the deepest black stays black
+        up = 2 ** (s * up * (.2 + .8 * ramp(x, -7.4, -4.3)))                # black stays black
         gain = up.astype(np.float32)[((np.clip(base, -12, 3.99) + 12) * 512).astype(np.uint16)]
         y *= gain
         # soft shoulder instead of hard white
@@ -344,12 +378,11 @@ class Light:
         soft = (np.where(x > .7, 1 - .3 * np.exp(-(x - .7) / .3), x) / x).astype(np.float32)
         gain *= (q := soft[(np.minimum(y, 7.9) * 2048).astype(np.uint16)])
         y *= q
-        # colour: weak tints in the black parts are noise of the clip, strong colours get a little more life, green most
+        # colour: weak tints in the black parts are noise of the clip
         c = [q * gain for q in cv2.split(c)]
         hi, lo = np.maximum(np.maximum(c[0], c[1]), c[2]), np.minimum(np.minimum(c[0], c[1]), c[2])
         q = 1 / (hi + 1e-5)
-        green = ramp((c[1] - np.maximum(c[0], c[2])) * q, .05, .5)
-        k = 1 + s * (.04 + .09 * green - .75 * (1 - ramp(base, -6.8, -5)) * (1 - ramp((hi - lo) * q, .45, .8)))
+        k = 1 - s * .6 * (1 - ramp(base, -6.8, -5)) * (1 - ramp((hi - lo) * q, .45, .8))
         c = cv2.merge([np.maximum(y + (q - y) * k, 0) for q in c])
         # faint glow around lamps and bright sky
         tiny = cv2.resize(c, (w // 8, h // 8), interpolation=cv2.INTER_AREA)
@@ -373,7 +406,7 @@ class Flakes:
         n = int(density * 4 * self.half.prod() * (z1 - z0))
         self.p = (rng.random((n, 3)) * np.array([2, 2, z1 - z0]) + [-1, -1, z0]).astype(np.float32)
         self.p[:, :2] *= self.half
-        self.size, self.fall, self.shine, self.swing, self.turn, self.phase, self.rank = np.empty((7, n), np.float32)
+        self.size, self.fall, self.shine, self.swing, self.turn, self.phase, self.rank, self.turnout = np.empty((8, n), np.float32)
         self.lump = np.empty((n, 4, 3), np.float32)
         self.renew(np.ones(n, bool))
         # slow swirls of the air, a few metres wide: direction of the wave, direction of the push, rhythm
@@ -394,7 +427,7 @@ class Flakes:
         self.turn[i] = 2 * np.pi * rng.uniform(.3, 1.2, n) * rng.choice([-1, 1], n)
         self.swing[i] = rng.uniform(.04, .3, n)
         self.phase[i] = rng.uniform(0, 2 * np.pi, n)
-        self.rank[i] = rng.random(n)
+        self.rank[i], self.turnout[i] = rng.random((2, n))
         # a big flake is a loose lump, one body and three smaller ones around it: place and size of each
         a, far, big = rng.uniform(0, 2 * np.pi, (n, 4)), rng.uniform(.2, .5, (n, 4)), rng.uniform(.4, .65, (n, 4))
         far[:, 0], big[:, 0] = 0, rng.uniform(.8, .95, n)
@@ -409,14 +442,14 @@ class Flakes:
         rest = self.wave @ self.at + self.beat[:, 0] * t + self.beat[:, 1]
         return v + np.sin(self.p @ np.float32(self.wave.T) + np.float32(rest % (2 * np.pi))) @ np.float32(self.push)
 
-    def step(self, t, dt, wind, down, move):
-        """Moves on by one frame. Returns the place of every flake and its speed seen from the camera."""
+    def step(self, t, dt, wind, down, move, far):
+        """Moves on to the next picture. Returns the place of every flake before that and its speed seen from the camera.
+        Where the clip has lost pictures the camera goes far times its usual way, the flakes fall on as usual."""
         (a, b, c), shift = move[:3] / dt, move[3:] / dt
         turn = np.float32([[0, c, -b], [-c, 0, a], [b, -a, 0]])             # p @ turn is the cross product with p
-        v = self.speed(t, wind, down) + self.p @ turn + np.float32(shift)
-        now = self.p
-        self.p = now + v * np.float32(dt)
-        self.at -= shift * dt
+        now, v, pan = self.p, self.speed(t, wind, down), self.p @ turn + np.float32(shift)
+        self.p = now + (v + pan * np.float32(far)) * np.float32(dt)
+        self.at -= shift * dt * far
         rng, (z0, z1) = self.rng, self.z
         for axis in (0, 1):
             b, c = self.half[axis], self.half[1 - axis]
@@ -428,11 +461,11 @@ class Flakes:
         self.p[out, 2] += np.where(self.p[out, 2] < z0, z1 - z0, z0 - z1)
         self.p[out, :2] = rng.uniform(-1, 1, (out.sum(), 2)) * self.half
         self.renew(out)
-        return now, v
+        return now, v + pan
 
-    def seen(self, t, now, v, focal, w, h, focus, fade):
+    def seen(self, t, now, v, focal, w, h, focus, lens, fade, there):
         """The flakes in the picture, one row each: middle x y, way x y while the shutter is open, half
-        width, strength, nearness for what hides them, brightness."""
+        width, strength, nearness for what hides them, brightness, share of a flat disc."""
         z = now[:, 2]
         ok = (np.abs(now[:, 0]) * focal < (w / 2 + .15 * h) * z) & (np.abs(now[:, 1]) * focal < .65 * h * z)
         now, v, z, size, shine = now[ok], v[ok], z[ok], self.size[ok], self.shine[ok]
@@ -441,19 +474,21 @@ class Flakes:
         way = end[:, :2] / np.maximum(end[:, 2], .05)[:, None] * focal - a
         mid = a + way / 2 + (w / 2, h / 2)
         r = size * focal / z / 2
-        off = 1 / z - focus
-        blur = np.where(off > 0, BLUR_NEAR, BLUR_FAR) * np.abs(off) / 2 * h / 1344
+        blur = lens * np.abs(1 / z - focus) * h / 1344
         a0, a1, b0, b1 = fade
         solid = SOLID / (1 + (r / 7 * 1344 / h) ** 2) ** .65                # close to the lens a flake is a loose, translucent thing
         mass = solid * np.pi * r * r * ramp(z, a0, a1) * (1 - ramp(z, b0, b1))
+        mass *= np.clip((1.2 * there - self.turnout[ok]) / .2, 0, 1)        # only this share of the flakes is there, the others fade in
         # only some of the flakes this side of the motorcycle cross it, the others pass behind it as if farther away
         back = np.clip((self.rank[ok] - min(1.1, FRONT * focus)) / .15 + .5, 0, 1)
         hide = np.minimum(1 / z, .75 * focus) * back + (1 - back) / z
 
         def rows(i, mid, r, mass):
-            soft = 1.22 * np.sqrt(r * r + blur[i] ** 2 + (1.6 * h / 1344) ** 2)
+            least = 1.6 * h / 1344
+            flat = blur[i] ** 2 / (blur[i] ** 2 + r * r + 4 * least ** 2)    # far out of focus a flake is an even disc
+            soft = (1.22 - .17 * flat) * np.sqrt(r * r + blur[i] ** 2 + least ** 2)
             long = np.maximum(np.hypot(*way[i].T), .3 * soft)
-            return np.column_stack([mid, way[i], soft, mass / (long * soft * 1.178), hide[i], shine[i]])
+            return np.column_stack([mid, way[i], soft, mass / (long * soft * 1.178), hide[i], shine[i], flat])
         lumpy = (r > 2.2) & (blur < 1.5 * r)                                # only where its shape can be seen
         i = np.flatnonzero(~lumpy)
         out = [rows(i, mid[i], r[i], mass[i])]
@@ -472,7 +507,7 @@ def draw(f, near, w, h):
     """Draws the flakes. near: 1/metres of the picture. Returns what they cover and how much light they add."""
     size = w * h
     near = near.ravel()
-    x0, y0, wx, wy, soft, strong, close, shine = f.T
+    x0, y0, wx, wy, soft, strong, close, shine, flat = f.T
     long = np.hypot(wx, wy)
     ux, uy = np.where(long > 1e-3, wx / np.maximum(long, 1e-3), 0), np.where(long > 1e-3, wy / np.maximum(long, 1e-3), 1)
     long = np.maximum(long, .3 * soft)
@@ -487,16 +522,16 @@ def draw(f, near, w, h):
         rx, ry = steps[g // 100], steps[g % 100]
         ox, oy = np.arange(-rx, rx + 1), np.arange(-ry, ry + 1)
         for s in np.array_split(sel, max(1, len(sel) * ox.size * oy.size // 300_000)):
-            c, d, r, l, e = (q[s, None, None].astype(np.float32) for q in (ux, uy, soft, long, tail))
+            c, d, r, l, e, even = (q[s, None, None].astype(np.float32) for q in (ux, uy, soft, long, tail, flat))
             dx, dy = (ox - (x0 - ix)[s, None, None]).astype(np.float32), (oy[:, None] - (y0 - iy)[s, None, None]).astype(np.float32)
             along, across = dx * c + dy * d, dy * (c / r) - dx * (d / r)
-            # a soft round spot drawn out along its way: (1 - x^2 - y^2)^2 summed up over x
+            # a round spot drawn out along its way: (1 - x^2 - y^2)^2 summed up over x, or 1 for the flat disc
             c = np.maximum(1 - across * across, 0)
             q, half, along = np.sqrt(c), l / 2 / e, along / e
             a = 0
-            for x, sign in ((np.clip(along + half, -q, q), 1.125), (np.clip(along - half, -q, q), -1.125)):
+            for x, sign in ((np.clip(along + half, -q, q), 1), (np.clip(along - half, -q, q), -1)):
                 d = x * x
-                a = a + sign * x * (c * c + d * (d / 5 - c * (2 / 3)))
+                a = a + sign * x * (1.125 * (1 - even) * (c * c + d * (d / 5 - c * (2 / 3))) + .375 * even)
             k, y, x = np.nonzero(a > 1e-3)
             a, k = a[k, y, x], s[k]
             x, y = ix[k] + ox[x], iy[k] + oy[y]
@@ -559,11 +594,12 @@ class Scene:
         focal = self.focal * grey[0].shape[1] / w
         self.nearest = metres(small, self.near, focal, part, pace)
         say('distances')
-        self.move = camera(grey, self.near, self.nearest, self.cut, focal, pace)
+        self.move, self.far = camera(grey, self.near, self.nearest, self.cut, focal, pace)
         say('camera movement')
         # the camera is sharp on the motorcycle: the nearer things in the middle of the picture
         mid = [np.percentile(d[d.shape[0] // 4:-d.shape[0] // 4, d.shape[1] // 5:-d.shape[1] // 5].astype(np.float32), 65) for d in self.near]
         self.focus = ease(mid, 5 * pace) / self.nearest
+        self.lens = lens_blur(grey, self.near, self.focus)
         # light for the flakes, from the finished pictures
         tiny = [cv2.resize(s, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA) for s in small]
         found = [sky_light(self.light(s, i)) for i, s in enumerate(tiny)]
@@ -579,20 +615,22 @@ class Scene:
         w, h, dt = self.info['w'], self.info['h'], 1 / self.info['fps']
         rng = np.random.default_rng(seed)
         view = w / 2 / self.focal, h / 2 / self.focal
-        air = [(Flakes(rng, DENSITY * self.amount, .18, 14, view), (.18, .32, 11, 14)),
-               (Flakes(rng, DENSITY * self.amount * .3, 11, 26, view, 6), (11, 14, 20, 26))]
+        many, close = DENSITY * self.amount, ramp(self.focus, .3, .8)
+        air = [(Flakes(rng, many, .18, 14, view), (.18, .32, 11, 14), np.ones(self.n)),
+               (Flakes(rng, many * .3, 11, 26, view, 6), (11, 14, 20, 26), np.ones(self.n)),
+               (Flakes(rng, many * (CLOSE - 1), .18, 6, view), (.18, .32, 4, 6), close)]
         down = np.array([0, .993, .12])                                     # the phone looks slightly down
         yaw, side = 0, rng.choice([-1, 1])
         self.flakes = []
         for i in range(self.n):
-            t = i * dt
-            yaw += self.move[i, 1]
+            t, to = i * dt, min(i + 1, self.n - 1)
             blow = WIND * (1 + .35 * np.sin(1.1 * t + 1) + .2 * np.sin(2.3 * t))
             wind = blow * side * np.array([np.cos(yaw), 0, -np.sin(yaw)])
             out = []
-            for a, fade in air:
-                now, v = a.step(t, dt, wind, down, self.move[i])
-                out.append(a.seen(t, now, v, self.focal, w, h, self.focus[i], fade))
+            for a, fade, there in air:
+                now, v = a.step(t, dt, wind, down, self.move[to], self.far[to])
+                out.append(a.seen(t, now, v, self.focal, w, h, self.focus[i], self.lens, fade, there[i]))
+            yaw += self.move[to, 1] * self.far[to]
             f = np.concatenate(out)
             # leave out what stands behind something: the farthest thing around the flake is nearer than the flake
             d = cv2.erode(self.near[i].astype(np.float32), np.ones((5, 5))) / self.nearest[i]
@@ -600,7 +638,9 @@ class Scene:
             y = np.clip(f[:, 1] * d.shape[0] / h, 0, d.shape[0] - 1).astype(int)
             long = np.maximum(np.hypot(f[:, 2], f[:, 3]), .3 * f[:, 4])
             q = np.minimum(long / 2 / (f[:, 4] + .35 * long), 1)
-            self.flakes.append(f[(f[:, 5] * q * (2.25 - 1.5 * q ** 2 + .45 * q ** 4) > .015) & ((f[:, 6] > .8 * d[y, x]) | (f[:, 4] > 6))])
+            peak = f[:, 5] * q * (2.25 - 1.5 * q ** 2 + .45 * q ** 4)
+            f[:, 5] *= ramp(peak, .01, .03)                                 # the faintest fade away
+            self.flakes.append(f[(peak > .012) & ((f[:, 6] > .8 * d[y, x]) | (f[:, 4] > 6))])
 
     def picture(self, pic, i):
         """Finished picture i as light."""
@@ -627,7 +667,7 @@ def finish(c, i):
     """Light -> 16 bit display values, with a little noise so that smooth skies show no steps."""
     step = (np.sqrt(np.clip(c, 0, 1)) * 65535).astype(np.uint16)
     noise = np.random.default_rng(i).random(c.shape[:2] + (1,), np.float32) - .5
-    return np.clip(DISPLAY[step] + 257 * noise, 0, 65535).astype('<u2')
+    return np.clip(DISPLAY[step] + 256 * noise + .5, 0, 65535).astype('<u2')
 
 
 def sheet(scene, results, path, w=400, h=700):
