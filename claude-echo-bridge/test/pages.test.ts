@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { dashboardPage, voiceModelText } from '../src/web/pages';
+import { dashboardPage, landingPage, voiceModelText } from '../src/web/pages';
 import { buildStatus } from '../src/web/status';
 import { makeDeps } from './helpers/deps';
 
@@ -99,5 +99,48 @@ describe('setting up from the dashboard', () => {
       expect(link).toContain('rel="noopener noreferrer"');
       expect(link).not.toContain(TOKEN);
     }
+  });
+});
+
+describe('the front page', () => {
+  it('asks the owner for the token and gives strangers nothing but that question', async () => {
+    const response = landingPage(true, 'abc123');
+    const page = await response.text();
+    expect(page).toContain('The bridge is running.');
+    expect(page).toMatch(/<input id="token" type="password" autocomplete="current-password"/);
+    expect(page).toContain('<script nonce="abc123">');
+    expect(response.headers.get('content-security-policy')).toContain("script-src 'nonce-abc123'");
+    expect(response.headers.get('content-security-policy')).toContain("connect-src 'self'");
+    expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+  });
+
+  it('says how to set a token while there is none, and runs no script then', async () => {
+    const response = landingPage(false, 'abc123');
+    const page = await response.text();
+    expect(page).toContain('the bridge needs its token');
+    expect(page).toContain('BRIDGE_TOKEN');
+    expect(page).toContain('at least 16 characters');
+    expect(page).not.toContain('<script');
+    expect(page).not.toContain('<input');
+  });
+});
+
+describe("Cloudflare's setup page", () => {
+  const root = join(MODELS, '..', '..');
+  const settings = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+
+  it('is told what each setting in the example file is for', () => {
+    const example = readFileSync(join(root, '.dev.vars.example'), 'utf8').split('\n').filter((line) => /^[A-Z_]+=/.test(line));
+    expect(Object.keys(settings.cloudflare.bindings).sort()).toEqual(example.map((line) => line.slice(0, line.indexOf('='))).sort());
+    for (const { description } of Object.values<{ description: string }>(settings.cloudflare.bindings)) expect(description.length).toBeGreaterThan(20);
+    expect(settings.cloudflare.bindings.BRIDGE_TOKEN.description).toContain('at least 16 characters');
+  });
+
+  it('builds with a Node version that the deploy tool accepts', () => {
+    const pinned = readFileSync(join(root, '.node-version'), 'utf8').trim();
+    expect(pinned).toMatch(/^\d+\.\d+\.\d+$/);
+    const [major, minor] = pinned.split('.').map(Number) as [number, number];
+    const [, needMajor, needMinor] = /^>=(\d+)\.(\d+)$/.exec(settings.engines.node)!.map(Number) as [number, number, number];
+    expect(major > needMajor || (major === needMajor && minor >= needMinor)).toBe(true);
   });
 });

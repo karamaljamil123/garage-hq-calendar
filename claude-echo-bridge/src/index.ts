@@ -161,6 +161,9 @@ async function alexaRoute(deps: Deps, request: Request, startedAt: number): Prom
 // Router
 // ---------------------------------------------------------------------------
 
+/** Names the one script a page may run; a new one for every page. */
+const makeNonce = () => crypto.randomUUID().replace(/-/g, '');
+
 async function route(deps: Deps, request: Request, url: URL, startedAt: number): Promise<Response> {
   // Doubled and trailing slashes come from pasting an address that already ended in one.
   const path = url.pathname.replace(/\/{2,}/g, '/').replace(/\/$/, '') || '/';
@@ -168,7 +171,7 @@ async function route(deps: Deps, request: Request, url: URL, startedAt: number):
   const [, first, second, ...rest] = path.split('/');
   const extra = rest.length > 0;
 
-  if (path === '/') return landingPage(tokenConfigured(deps.env));
+  if (path === '/') return landingPage(tokenConfigured(deps.env), makeNonce());
   if (path === '/health') return json({ ok: true });
   if (path === '/alexa') return alexaRoute(deps, request, startedAt);
 
@@ -187,8 +190,7 @@ async function route(deps: Deps, request: Request, url: URL, startedAt: number):
     if (refused) return refused;
     const status = await buildStatus(deps, { pairingCode: true });
     if (url.searchParams.get('part') === 'live') return htmlFragment(dashboardLists(status));
-    const nonce = crypto.randomUUID().replace(/-/g, '');
-    return dashboardPage(status, url.origin, second, nonce);
+    return dashboardPage(status, url.origin, second, makeNonce());
   }
 
   if (first === 'api') {

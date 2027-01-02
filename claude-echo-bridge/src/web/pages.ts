@@ -27,7 +27,7 @@ ul.list li:first-child{border-top:0}
 .meta{font-size:.84rem;color:var(--dim)}
 code,kbd{font:0.86em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:color-mix(in srgb,var(--ink) 8%,transparent);padding:2px 5px;border-radius:5px;word-break:break-all}
 label{display:block;font-size:.88rem;color:var(--dim);margin:10px 0 4px}
-input[type=text],textarea{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+input[type=text],input[type=password],textarea{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
 textarea{min-height:72px;resize:vertical}
 .row{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:12px}
 .row label{display:inline-flex;gap:6px;align-items:center;margin:0;color:var(--ink)}
@@ -75,20 +75,52 @@ ${script && nonce ? `<script nonce="${nonce}">${script}</script>` : ''}
   return new Response(html, { headers: HEADERS(nonce) });
 }
 
-/** GET /  — says the bridge is up. Shows nothing private. */
-export function landingPage(tokenReady: boolean): Response {
+/**
+ * GET /  — says the bridge is up and lets its owner in. Shows nothing private: whether a token is right
+ * is asked of the same route, in the same way, as any other request that carries one.
+ */
+export function landingPage(tokenReady: boolean, nonce: string): Response {
+  if (!tokenReady) {
+    return page(
+      'Claude Echo Bridge',
+      `<h1>Claude Echo Bridge</h1>
+<p class="dim">This is a private bridge between someone's Claude sessions and their Amazon Echo.</p>
+<div class="card">
+<h2>Almost there: the bridge needs its token.</h2>
+<p>Set a secret named <code>BRIDGE_TOKEN</code>: ${e(TOKEN_RULE)}. Use <code>npx wrangler secret put BRIDGE_TOKEN</code>, or the Worker's Settings → Variables and Secrets in the Cloudflare dashboard, then reload this page.</p>
+</div>`,
+    );
+  }
+  const script = `
+const $ = (id) => document.getElementById(id);
+$('enter').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const token = $('token').value.trim();
+  if (!token) return;
+  $('said').textContent = 'Opening…';
+  try {
+    const res = await fetch('/api/status', { headers: { authorization: 'Bearer ' + encodeURIComponent(token) }, cache: 'no-store' });
+    if (res.ok) { location.assign('/app/' + encodeURIComponent(token)); return; }
+    $('said').textContent = res.status === 401 ? 'That is not this bridge\\u2019s token.' : 'The bridge answered with an error (' + res.status + '). Try again in a moment.';
+  } catch (err) { $('said').textContent = 'Could not reach the bridge.'; }
+});
+`;
   return page(
     'Claude Echo Bridge',
     `<h1>Claude Echo Bridge</h1>
 <p class="dim">This is a private bridge between someone's Claude sessions and their Amazon Echo.</p>
 <div class="card">
-<h2>${tokenReady ? 'The bridge is running.' : 'Almost there: the bridge needs its token.'}</h2>
-${
-  tokenReady
-    ? '<p>If this is your bridge, open your dashboard at <code>/app/&lt;your bridge token&gt;</code> to see its status and the addresses to give to Claude and to Alexa.</p>'
-    : `<p>Set a secret named <code>BRIDGE_TOKEN</code>: ${e(TOKEN_RULE)}. Use <code>npx wrangler secret put BRIDGE_TOKEN</code>, or the Worker's Settings → Variables and Secrets in the Cloudflare dashboard, then reload this page.</p>`
-}
+<h2>The bridge is running.</h2>
+<p>If it is yours, type your bridge token, the password you gave it as <code>BRIDGE_TOKEN</code>, to open your dashboard.</p>
+<form id="enter">
+<label for="token">Bridge token</label>
+<input id="token" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false">
+<div class="row"><button type="submit">Open my dashboard</button></div>
+</form>
+<div id="said" class="meta" role="status" aria-live="polite"></div>
 </div>`,
+    nonce,
+    script,
   );
 }
 

@@ -29,5 +29,15 @@
     "typescript": "^7.1.2",
     "vitest": "^5.1.2",
     "wrangler": "^4.177.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "BRIDGE_TOKEN": {
+        "description": "Make up a password for your bridge: at least 16 characters, using only letters, digits, - and _ (no spaces). You type it again to open your dashboard, so keep it somewhere safe."
+      },
+      "ANTHROPIC_API_KEY": {
+        "description": "Optional, for live spoken answers: an API key from platform.claude.com, which is billed separately from a Claude plan. You can add it later."
+      }
+    }
   }
 }
